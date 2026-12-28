@@ -6,7 +6,7 @@ Nov 5, 2026 · @Rajiv Ramanan
 
 We are building a lightweight outbound command center for a 4-person founder-led team. It takes an enriched account book, assigns accounts to owners, turns a Claude skill's campaign plan into a tracked multi-step, multi-persona sequence, and tells every person exactly what to do today.
 
-Nothing is auto-executed. Humans send every touch. The app's job is to remove the friction between "we know who to hit" and "it actually went out today", and to give everyone the same view of what is in motion.
+Nothing is auto-executed. A person triggers every touch: email goes out when they press Send (15 second undo) or approve the day's send queue; LinkedIn and calls are done by hand. The app's job is to remove the friction between "we know who to hit" and "it actually went out today", and to give everyone the same view of what is in motion.
 
 **The problem today**
 
@@ -574,7 +574,8 @@ Emergent expects to build V1 in 1 to 2 days, so the in-app Claude call ships fro
 **Open questions**
 
 - [x] Account book: Google Sheet (Coupa\_Account\_Book) is the master, synced with a four-column write-back.
-- [x] Email: Gmail draft, owner sends. Send from app is V2.
+- [x] Email: Gmail draft, owner sends.
+- [x] Email: Send button in the app (15 second undo), send queue for the day, paced bulk send (managers and admins can run shared inboxes). Daily limits, warm-up and domain rules apply to every send.
 - [ ] Mouli's one-time sheet cleanup (M1), including Account ID and Persona columns.
 - [ ] Anthropic API key with billing set up in the Claude Console (owner: Rajiv).
 - [ ] Which skill runs campaigns (bdr-sequence, flo-outbound-sales, or a combined one) and who owns edits to it.

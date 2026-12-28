@@ -74,21 +74,23 @@ export type Verdict = {
   notice: SendingNotice;
 };
 
-/** Looks at one email about to go out and says whether it can, with a warning, or not. Changes nothing. */
-export async function evaluateSend(
-  db: SupabaseClient,
-  user: SessionUser,
-  step: StepFacts,
-  opts: { mailboxId?: string | null; lastSentFrom?: string | null },
-): Promise<Verdict> {
-  const { inboxes, cfg } = await inboxesForUser(db, step.assigneeId);
-  if (opts.mailboxId && !inboxes.some((i) => i.mailboxId === opts.mailboxId)) throw new ActionError("You are not set up to send from that inbox", 403);
-  const inbox = pickInbox(inboxes, step, opts.mailboxId, opts.lastSentFrom ?? null);
-  const firstTouch = await isFirstTouch(db, step);
-  const coreOf = (e: string) => inboxes.some((i) => i.email.toLowerCase() === e.toLowerCase() && i.core);
+/** The pure part of the verdict: given the inboxes and the facts already looked up, say whether this email can go. */
+export function verdictFrom(a: {
+  user: SessionUser;
+  step: StepFacts;
+  inboxes: Inbox[];
+  cfg: SendingConfig;
+  mailboxId?: string | null;
+  lastSentFrom?: string | null;
+  firstTouch: boolean;
+  outreachExists: boolean;
+}): Verdict {
+  const { user, step, inboxes, cfg, firstTouch } = a;
+  if (a.mailboxId && !inboxes.some((i) => i.mailboxId === a.mailboxId)) throw new ActionError("You are not set up to send from that inbox", 403);
+  const inbox = pickInbox(inboxes, step, a.mailboxId, a.lastSentFrom ?? null);
   const canOverride = user.role === "admin" || user.role === "manager";
   const state = sendState(inbox.sent, inbox.warn, inbox.max);
-  const coreHit = firstTouch && inbox.core && cfg.protectCore !== "off" && (await outreachInboxExists(db, coreOf));
+  const coreHit = firstTouch && inbox.core && cfg.protectCore !== "off" && a.outreachExists;
 
   let block: Verdict["block"] = null;
   if (inbox.paused) block = { code: "paused", message: `${inbox.email} is paused${inbox.pausedReason ? `: ${inbox.pausedReason}` : ""}. Pick another inbox.` };
@@ -101,6 +103,20 @@ export async function evaluateSend(
     options: options(inboxes, inbox.key, firstTouch && cfg.protectCore !== "off"),
     notice: { email: inbox.email, sent: inbox.sent, max: inbox.max, warn: inbox.warn, state, line: noticeLine(inbox, state), coreWarning: coreWarning ?? undefined },
   };
+}
+
+/** Looks at one email about to go out and says whether it can, with a warning, or not. Changes nothing. */
+export async function evaluateSend(
+  db: SupabaseClient,
+  user: SessionUser,
+  step: StepFacts,
+  opts: { mailboxId?: string | null; lastSentFrom?: string | null },
+): Promise<Verdict> {
+  const { inboxes, cfg } = await inboxesForUser(db, step.assigneeId);
+  const firstTouch = await isFirstTouch(db, step);
+  const coreOf = (e: string) => inboxes.some((i) => i.email.toLowerCase() === e.toLowerCase() && i.core);
+  const coreHit = firstTouch && cfg.protectCore !== "off" && inboxes.some((i) => i.core) ? await outreachInboxExists(db, coreOf) : false;
+  return verdictFrom({ user, step, inboxes, cfg, mailboxId: opts.mailboxId, lastSentFrom: opts.lastSentFrom, firstTouch, outreachExists: coreHit });
 }
 
 /** The same look, enforced: used right before a Gmail draft is created. */

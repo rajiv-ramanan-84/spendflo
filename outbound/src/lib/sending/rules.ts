@@ -15,6 +15,12 @@ export type SendingConfig = {
   bouncePausePct: number;
   bounceMinSample: number;
   optoutLine: string | null;
+  /** Master switch for the Send button and the send queue. Off means Gmail drafts only. */
+  appSend: boolean;
+  /** The most emails one bulk send may hold. */
+  bulkMax: number;
+  /** Seconds between two emails from the same inbox in a bulk send. */
+  paceSeconds: number;
 };
 
 export const DEFAULT_SENDING: SendingConfig = {
@@ -27,6 +33,9 @@ export const DEFAULT_SENDING: SendingConfig = {
   bouncePausePct: 3,
   bounceMinSample: 20,
   optoutLine: null,
+  appSend: true,
+  bulkMax: 50,
+  paceSeconds: 90,
 };
 
 export type SendState = "ok" | "warn" | "full";

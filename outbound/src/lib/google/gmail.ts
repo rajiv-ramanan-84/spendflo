@@ -6,7 +6,8 @@ import type { MessagePart } from "@/lib/responses/parse";
 
 /**
  * Gmail on behalf of one user, with that user's own stored refresh token.
- * Drafts land in the sender's own mailbox; nothing is ever sent from here.
+ * Drafts land in the sender's own mailbox. A draft is sent only by `sendDraft`, which the app calls
+ * when a person clicks Send (or sends a queue they approved). The `gmail.compose` permission covers it.
  */
 
 /**
@@ -96,6 +97,13 @@ export async function createDraft(token: string, raw: string, threadId?: string 
 /** Replaces the draft's content. Returns null if the draft no longer exists (deleted or sent). */
 export async function updateDraft(token: string, draftId: string, raw: string, threadId?: string | null): Promise<GmailDraft | null> {
   const r = await gmail<GmailDraft>(token, `/drafts/${encodeURIComponent(draftId)}`, { method: "PUT", body: JSON.stringify({ id: draftId, message: { raw, ...(threadId ? { threadId } : {}) } }) });
+  return r.data;
+}
+
+/** Sends an existing draft. The draft is consumed: it no longer exists afterwards. */
+export async function sendDraft(token: string, draftId: string): Promise<{ id: string; threadId: string; labelIds?: string[] }> {
+  const r = await gmail<{ id: string; threadId: string; labelIds?: string[] }>(token, "/drafts/send", { method: "POST", body: JSON.stringify({ id: draftId }) });
+  if (!r.data) throw new Error("Gmail no longer has that draft. Nothing was sent.");
   return r.data;
 }
 

@@ -39,7 +39,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </div>
 
           <p className="mt-6 text-xs leading-relaxed text-ink-400">
-            We ask for Gmail access so the app can create drafts in your own inbox and spot replies from your contacts. Nothing is ever sent for you.
+            We ask for Gmail access so the app can create drafts in your own inbox and spot replies from your contacts. An email is sent only when you press Send, and you get 15 seconds to undo it.
           </p>
         </div>
       </div>

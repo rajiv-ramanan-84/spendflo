@@ -8,7 +8,7 @@ import { SaveBar, toast } from "@/components/settings/kit";
 import { domainFix, domainHealth } from "@/lib/sending/rules";
 import { cn } from "@/lib/cn";
 
-type Cfg = { perAddressMax: number; warnAt: number; protectCore: "off" | "warn" | "block"; coreDomains: string[]; warmupEnabled: boolean; bouncePausePct: number; bounceMinSample: number; optoutLine: string | null };
+type Cfg = { perAddressMax: number; warnAt: number; protectCore: "off" | "warn" | "block"; coreDomains: string[]; warmupEnabled: boolean; bouncePausePct: number; bounceMinSample: number; optoutLine: string | null; appSend: boolean; bulkMax: number; paceSeconds: number };
 export type DomainRow = { domain: string; kind: "core" | "outreach"; spf: string | null; dkim: string | null; dmarc: string | null; checkedAt: string | null };
 
 const input = "w-full rounded-xl border border-line bg-white px-3 py-2 text-sm disabled:bg-canvas";
@@ -33,7 +33,7 @@ export function LimitsCard({ cfg, canEdit, armed }: { cfg: Cfg; canEdit: boolean
   async function save() {
     if (v.warnAt > v.perAddressMax) return setErr(`The warning level (${v.warnAt}) cannot be above the daily maximum (${v.perAddressMax}).`);
     setBusy(true); setErr(null);
-    const r = await put({ perAddressMax: v.perAddressMax, warnAt: v.warnAt, protectCore: v.protectCore, coreDomains: v.coreDomains, warmupEnabled: v.warmupEnabled, bouncePausePct: v.bouncePausePct, bounceMinSample: v.bounceMinSample, optoutLine: v.optoutLine?.trim() || null });
+    const r = await put({ perAddressMax: v.perAddressMax, warnAt: v.warnAt, protectCore: v.protectCore, coreDomains: v.coreDomains, warmupEnabled: v.warmupEnabled, bouncePausePct: v.bouncePausePct, bounceMinSample: v.bounceMinSample, optoutLine: v.optoutLine?.trim() || null, appSend: v.appSend, bulkMax: v.bulkMax, paceSeconds: v.paceSeconds });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
     setBase(v); toast("Sending limits saved. They apply to the next email."); router.refresh();
@@ -63,6 +63,14 @@ export function LimitsCard({ cfg, canEdit, armed }: { cfg: Cfg; canEdit: boolean
       <details className="group mt-5 rounded-xl border border-line">
         <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium">More protection</summary>
         <div className="grid gap-4 border-t border-line p-4 md:grid-cols-2">
+          <label className="flex items-start gap-2.5 text-sm md:col-span-2"><input type="checkbox" className="mt-0.5" disabled={!canEdit} checked={v.appSend} onChange={(e) => set("appSend", e.target.checked)} />
+            <span><span className="font-medium">Send from the app</span><span className="block text-xs text-ink-500">Shows a Send button with a 15 second undo, and the Send queue. Turn off to go back to Gmail drafts only.</span></span></label>
+          <label className="grid gap-1.5 text-sm"><span className="font-medium">Most emails in one bulk send</span>
+            <input type="number" min={1} max={500} className={input} disabled={!canEdit} value={v.bulkMax || ""} onChange={(e) => set("bulkMax", num(e.target.value))} />
+            <span className="text-xs text-ink-500">So one click can never send hundreds.</span></label>
+          <label className="grid gap-1.5 text-sm"><span className="font-medium">Seconds between emails from one inbox</span>
+            <input type="number" min={20} max={900} className={input} disabled={!canEdit} value={v.paceSeconds || ""} onChange={(e) => set("paceSeconds", num(e.target.value))} />
+            <span className="text-xs text-ink-500">A bulk send goes out spaced like this, with a little variation.</span></label>
           <label className="flex items-start gap-2.5 text-sm md:col-span-2"><input type="checkbox" className="mt-0.5" disabled={!canEdit} checked={v.warmupEnabled} onChange={(e) => set("warmupEnabled", e.target.checked)} />
             <span><span className="font-medium">Warm up new inboxes</span><span className="block text-xs text-ink-500">A new outreach inbox sends 10 a day in week one and 20 in week two, then the full maximum.</span></span></label>
           <label className="grid gap-1.5 text-sm"><span className="font-medium">Pause an inbox at this bounce rate (%)</span>
