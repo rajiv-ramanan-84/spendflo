@@ -41,7 +41,7 @@ export async function proxy(request: NextRequest) {
 
   if (isPublic(pathname)) {
     if (user && pathname === "/login" && checkDomain(user.email, accessConfigFromEnv()).allowed) {
-      return NextResponse.redirect(new URL("/today", request.url));
+      return NextResponse.redirect(new URL("/home", request.url));
     }
     return response;
   }
