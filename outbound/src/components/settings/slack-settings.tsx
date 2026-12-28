@@ -12,7 +12,7 @@ type Props = {
   envChannel: boolean;
   connected: boolean;
   morningTime: string;
-  enabled: { morning: boolean; reply_alert: boolean };
+  enabled: { morning: boolean; reply_alert: boolean; account_note?: boolean };
   users: Array<{ id: string; name: string; email: string; slackUserId: string }>;
   canEdit: boolean;
 };
@@ -49,7 +49,7 @@ export function SlackSettings(p: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="sr-only">Slack</h2>
-          <p className="mt-0.5 text-sm text-ink-500">One shared channel. Morning plan threaded per person, reply alerts with an @mention.</p>
+          <p className="mt-0.5 text-sm text-ink-500">One shared channel. Morning plan threaded per person, reply alerts with an @mention. These switches are for everyone. To quiet one program, open it under Programs.</p>
         </div>
         <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${p.connected ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>
           {p.connected ? "Bot token set" : "Bot token missing"}
@@ -69,9 +69,9 @@ export function SlackSettings(p: Props) {
         </label>
         <div className="grid gap-2 text-sm">
           <span className="font-medium">Posts</span>
-          {([["morning", "Morning plan"], ["reply_alert", "Reply alerts"]] as const).map(([k, label]) => (
+          {([["morning", "Morning plan"], ["reply_alert", "Reply alerts"], ["account_note", "Account notes (meetings, paused tracks)"]] as const).map(([k, label]) => (
             <label key={k} className="inline-flex items-center gap-2">
-              <input type="checkbox" className="accent-brand-500" checked={enabled[k]} disabled={!p.canEdit} onChange={(e) => setEnabled((x) => ({ ...x, [k]: e.target.checked }))} /> {label}
+              <input type="checkbox" className="accent-brand-500" checked={enabled[k] ?? true} disabled={!p.canEdit} onChange={(e) => setEnabled((x) => ({ ...x, [k]: e.target.checked }))} /> {label}
             </label>
           ))}
         </div>

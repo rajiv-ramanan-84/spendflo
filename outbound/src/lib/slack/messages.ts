@@ -22,7 +22,7 @@ export function esc(s: string): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export type MorningTotals = { dueToday: number; repliesWaiting: number; overdue: number; newDrafts: number; meetingsYesterday: number; repliesYesterday: number };
+export type MorningTotals = { dueToday: number; repliesWaiting: number; overdue: number; newDrafts: number; meetingsYesterday: number; repliesYesterday: number; /** Replies in muted or paused programs that Slack did not announce. */ heldReplies?: number };
 
 export function morningParent(dateLabel: string, t: MorningTotals, appUrl: string): SlackMessage {
   const wins: string[] = [];
@@ -31,6 +31,7 @@ export function morningParent(dateLabel: string, t: MorningTotals, appUrl: strin
   const lines = [
     wins.length ? `:tada: Yesterday: ${wins.join(", ")}.` : null,
     `*${plural(t.dueToday, "step")} due today* · ${plural(t.repliesWaiting, "reply", "replies")} waiting · ${t.overdue} overdue${t.newDrafts ? ` · ${plural(t.newDrafts, "new draft")} ready` : ""}`,
+    t.heldReplies ? `:mute: ${plural(t.heldReplies, "reply", "replies")} in muted or paused programs, not pinged. They are in the app.` : null,
   ].filter(Boolean) as string[];
   return {
     text: `Morning plan, ${dateLabel}: ${t.dueToday} steps due, ${t.repliesWaiting} replies waiting`,

@@ -30,6 +30,10 @@ import { LevelChip, WhyThisPlan } from "@/components/cockpit/why-this-plan";
 import { NewSignalsBanner, type NewSignal } from "@/components/cockpit/new-signals";
 import { signalDef } from "@/lib/playbook/catalog";
 import { FitCard, type StoredPlayFit } from "@/components/cockpit/fit-card";
+import { ReplanPanel } from "@/components/replan/replan-panel";
+import { latestUndoable } from "@/lib/replan/service";
+import { programOfAccount } from "@/lib/programs/service";
+import { effectiveStatus } from "@/lib/programs/status";
 
 export const dynamic = "force-dynamic";
 
@@ -97,6 +101,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   const pausedTracks = others.filter((t) => t.status === "paused").map((t) => ({ name: firstName(fullNames.get(t.contact_id) ?? ""), reason: t.pause_reason ?? null }));
   const runningTracks = others.filter((t) => t.status === "active" || (t.status === "not_started" && t.start_trigger_type !== "fixed")).length;
   // Drafts are written in the background: show progress, or the last failure.
+  const [program, undoable] = await Promise.all([programOfAccount(db, a.id).catch(() => null), latestUndoable(db, { scope: "account", id: a.id }).catch(() => null)]);
+  const programPaused = program && effectiveStatus(program) === "paused" ? program : null;
   const pending = lastCall && ["queued", "running"].includes(lastCall.status) ? lastCall : null;
   const lastError = lastCall && ["failed", "invalid"].includes(lastCall.status) && (!campaign || campaign.created_at < lastCall.created_at) ? (lastCall.error as string | null) : null;
 
@@ -168,6 +174,13 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
         </div>
       </Card>
 
+      {programPaused ? (
+        <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900" role="status">
+          <b>{programPaused.name} is paused.</b> Nothing sends and no steps are due for this account until the program resumes.
+          {user.role !== "member" ? <> <Link href={`/settings/programs/${programPaused.id}`} className="font-medium underline">Open the program</Link>.</> : null}
+        </div>
+      ) : null}
+      {live && canEdit && !programPaused ? <div className="mt-4"><ReplanPanel scope="account" id={a.id} label={a.name} today={today} canPullEarlier={user.role !== "member"} latest={undoable} compact /></div> : null}
       {live ? <div className="mt-5"><CampaignStatusBar campaignId={live.id} status={live.status as string} canEdit={canEdit} positive={positive} paused={pausedTracks} running={runningTracks} /></div> : null}
 
       <div className="mt-5">

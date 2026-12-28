@@ -10,6 +10,8 @@ import { loadHealth } from "@/lib/settings/health-load";
 import { needsAttention } from "@/lib/settings/health";
 import { allMailboxUsage, inboxesForUser } from "@/lib/sending/usage";
 import { buildHome, type HomeModel } from "./model";
+import { listPrograms } from "@/lib/programs/service";
+import { effectiveStatus, statusLabel } from "@/lib/programs/status";
 
 /**
  * Gathers what the Home dashboard needs from the same sources as Tasks, the Command Center and Settings Overview,
@@ -23,7 +25,7 @@ export async function loadHome(userDb: SupabaseClient, admin: SupabaseClient, us
   const mine = scope === "mine";
   const ctx = await loadCalendarContext(userDb, [year, year + 1]);
 
-  const [data, snap, sentRes, draftRes, usage, tiles] = await Promise.all([
+  const [data, snap, sentRes, draftRes, usage, tiles, programs] = await Promise.all([
     loadToday(userDb, { userId: user.id, scope, today, ctx }),
     loadMetricsSnapshot(userDb, `${from}T00:00:00Z`),
     (() => {
@@ -38,6 +40,7 @@ export async function loadHome(userDb: SupabaseClient, admin: SupabaseClient, us
     })(),
     mine && user.id ? inboxesForUser(admin, user.id).catch(() => null) : allMailboxUsage(admin).catch(() => null),
     user.role === "member" ? Promise.resolve([]) : loadHealth(admin, user).catch(() => []),
+    listPrograms(admin).catch(() => []),
   ]);
 
   const m = computeMetrics(snap, { ownerId: mine ? user.id : null, from, today, now: new Date() });
@@ -57,6 +60,9 @@ export async function loadHome(userDb: SupabaseClient, admin: SupabaseClient, us
     draftCampaigns: draftRes.count ?? 0,
     send: { ready: readyToSend, warn: live.filter((x) => x.state === "warn").length, full: live.filter((x) => x.state === "full").length, paused: (usage?.inboxes ?? []).filter((x) => x.paused).length },
     pulse: { sent: sentRes.count ?? 0, replies: m.kpis.replies, positive, meetings: m.kpis.meetings, days: 7 },
-    health: needsAttention(tiles).map((t) => ({ id: t.id, label: t.label, detail: t.detail ?? t.value, href: t.href, tone: t.tone as "warn" | "bad" })),
+    health: [
+      ...(user.role === "member" ? [] : programs).filter((p) => effectiveStatus(p) !== "active").map((p) => ({ id: `program-${p.id}`, label: p.name, detail: statusLabel(p) + (effectiveStatus(p) === "paused" ? ". Nothing sends." : ". Slack is quiet."), href: `/settings/programs/${p.id}`, tone: "warn" as const })),
+      ...needsAttention(tiles).map((t) => ({ id: t.id, label: t.label, detail: t.detail ?? t.value, href: t.href, tone: t.tone as "warn" | "bad" })),
+    ],
   });
 }

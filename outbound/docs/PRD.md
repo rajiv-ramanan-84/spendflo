@@ -576,6 +576,10 @@ Emergent expects to build V1 in 1 to 2 days, so the in-app Claude call ships fro
 - [x] Account book: Google Sheet (Coupa\_Account\_Book) is the master, synced with a four-column write-back.
 - [x] Email: Gmail draft, owner sends.
 - [x] Email: Send button in the app (15 second undo), send queue for the day, paced bulk send (managers and admins can run shared inboxes). Daily limits, warm-up and domain rules apply to every send.
+- [x] Home: one screen for what needs doing across everything (positive replies first, send today, ready to launch, team workload, last 7 days, health). Me or whole team.
+- [x] Programs: a motion with its own status. Active, Muted (Slack quiet) or Paused (nothing sends, nothing is due, no launches, queued emails come back out; replies still detected). Resume re-plans from a chosen date.
+- [x] Slack gate: every post checks the program and the message type. A muted or paused program's alerts are held and recorded; a positive reply still reaches the account owner and the program owner directly. Optional channel per program.
+- [x] Re-plan dates (account, person or program): preview first, never moves done steps, replied people or do-not-contact, never pulls a campaign earlier unless asked, respects working days and sending limits, flags date-bound wording, asks twice for a whole program or more than 200 steps, undo for 24 hours. Also from the chat assistant, as an approval card.
 - [ ] Mouli's one-time sheet cleanup (M1), including Account ID and Persona columns.
 - [ ] Anthropic API key with billing set up in the Claude Console (owner: Rajiv).
 - [ ] Which skill runs campaigns (bdr-sequence, flo-outbound-sales, or a combined one) and who owns edits to it.

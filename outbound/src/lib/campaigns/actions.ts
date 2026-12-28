@@ -1,3 +1,4 @@
+import { assertNotPaused } from "@/lib/programs/service";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isIsoDate } from "@/lib/calendar/dates";
@@ -168,6 +169,7 @@ export async function launchCampaign(db: SupabaseClient, user: SessionUser, camp
   const c = await campaignFor(db, campaignId);
   if (!canEdit(user, c.owner_id)) throw new ActionError("Only the owner, admins or the manager can launch", 403);
   if (c.status !== "draft") throw new ActionError("Only a draft can be launched");
+  await assertNotPaused(db, c.account_id);
   const { data: live } = await db.from("campaigns").select("id").eq("account_id", c.account_id).is("deleted_at", null).in("status", OPEN).neq("id", c.id);
   if (live?.length) throw new ActionError("This account already has a live campaign");
 

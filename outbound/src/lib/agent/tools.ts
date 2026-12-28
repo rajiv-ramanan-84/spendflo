@@ -13,6 +13,7 @@ import { resolveMailbox, settingById, summarizeChange, visibleSettings } from "@
 import { loadHealth } from "@/lib/settings/health-load";
 import { proposeSettingAction } from "./actions";
 import { allMailboxUsage, inboxesForUser } from "@/lib/sending/usage";
+import { REPLAN_TOOLS } from "./replan-tools";
 
 /** What the assistant can read in the app. Every one of these is read-only. Contact phone numbers are never selected. */
 
@@ -21,7 +22,7 @@ export type ToolCtx = {
   user: SessionUser;
   cfg: AgentConfig;
   /** Present during a chat run, so a tool can put a proposal in front of the person. */
-  run?: { runId: string; threadId: string; onAction: (a: { id: string; title: string; summary: string; settingId: string; input: unknown }) => void };
+  run?: { runId: string; threadId: string; onAction: (a: { id: string; title: string; summary: string; settingId: string; input: unknown; kind?: "setting" | "replan"; needsConfirm?: boolean }) => void };
 };
 export type AgentTool = {
   name: string;
@@ -284,6 +285,8 @@ export const BUILTIN_TOOLS: AgentTool[] = [
     },
   },
 ];
+
+BUILTIN_TOOLS.push(...REPLAN_TOOLS);
 
 export function jsonSchemaOf(t: AgentTool): Record<string, unknown> {
   const s = z.toJSONSchema(t.schema) as Record<string, unknown>;

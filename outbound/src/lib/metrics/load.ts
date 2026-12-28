@@ -1,3 +1,4 @@
+import { pausedAccountIds } from "@/lib/programs/service";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Snapshot } from "./compute";
@@ -25,6 +26,9 @@ export async function loadMetricsSnapshot(db: SupabaseClient, sinceIso: string):
     paged<Snapshot["versions"][number]>(() => db.from("campaign_versions").select("campaign_id, reason, created_at").gte("created_at", sinceIso).order("created_at")),
     paged<Snapshot["users"][number]>(() => db.from("users").select("id, name").eq("active", true).order("name")),
   ]);
+  // A paused program's campaigns count as paused: they drop out of due, overdue, stalled and in motion, but stay in the penetration history.
+  const paused = await pausedAccountIds(db);
+  if (paused.size) for (const c of campaigns) if (paused.has(c.account_id) && ["active", "responded"].includes(c.status)) c.status = "paused";
   return { accounts, contacts, campaigns, tracks, steps, responses, versions, users };
 }
 

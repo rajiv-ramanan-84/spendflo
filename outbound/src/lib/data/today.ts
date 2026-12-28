@@ -1,3 +1,4 @@
+import { pausedAccountIds } from "@/lib/programs/service";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, type IsoDate } from "@/lib/calendar/dates";
@@ -107,6 +108,8 @@ export async function loadToday(db: SupabaseClient, opts: { userId: string | nul
 
   // Everything below that does not depend on the steps starts now, so the page waits for the slowest chain, not the sum of all of them.
   const repliesP = loadReplies(db, opts);
+  // A paused program has no work due: its steps, start-now cards and signal cards stay off the screen. Replies still show.
+  const pausedP = pausedAccountIds(db);
   const waitingP = waitingSteps(db, { userId: opts.userId, scope: opts.scope, today, tomorrow, weekEnd, horizon, ctx });
   let focusQ = db.from("accounts").select("id, name, tier, priority_score, priority_reasons").eq("archived", false).is("deleted_at", null);
   if (opts.scope === "mine" && opts.userId) focusQ = focusQ.eq("owner_id", opts.userId);
@@ -169,6 +172,8 @@ export async function loadToday(db: SupabaseClient, opts: { userId: string | nul
     });
 
   steps.push(...(await waitingP));
+  const paused = await pausedP;
+  if (paused.size) { for (let i = steps.length - 1; i >= 0; i--) if (paused.has(steps[i].account.id)) steps.splice(i, 1); }
   steps.sort((a, b) => (TIER_RANK[a.account.tier ?? ""] ?? 9) - (TIER_RANK[b.account.tier ?? ""] ?? 9) || (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || a.account.name.localeCompare(b.account.name));
 
   // Focus Today: my accounts (or everyone's), ranked.
@@ -189,12 +194,13 @@ export async function loadToday(db: SupabaseClient, opts: { userId: string | nul
   );
 
   // Accounts that must start now: super hot within 24 hours, hot within 48. Cleared the moment a campaign launches.
-  const { data: urgentRows } = await urgentP;
+  const { data: urgentRowsAll } = await urgentP;
+  const urgentRows = (urgentRowsAll ?? []).filter((a) => !paused.has(a.id as string));
   // New vendor signals on accounts that already have a plan the owner should look at again.
   let changedQ = db.from("accounts").select("id, name, tier, play_level, signals_changed_at, signals_reviewed_at").eq("archived", false).is("deleted_at", null).not("signals_changed_at", "is", null).order("signals_changed_at", { ascending: false }).limit(60);
   if (opts.scope === "mine" && opts.userId) changedQ = changedQ.eq("owner_id", opts.userId);
   const { data: changedRows } = await changedQ;
-  const unseen = (changedRows ?? []).filter((a) => !a.signals_reviewed_at || (a.signals_changed_at as string) > (a.signals_reviewed_at as string)).filter((a) => ["draft", "active", "paused", "responded", "meeting_booked"].includes(statusOf.get(a.id) ?? ""));
+  const unseen = (changedRows ?? []).filter((a) => !paused.has(a.id as string)).filter((a) => !a.signals_reviewed_at || (a.signals_changed_at as string) > (a.signals_reviewed_at as string)).filter((a) => ["draft", "active", "paused", "responded", "meeting_booked"].includes(statusOf.get(a.id) ?? ""));
   const { data: freshCounts } = unseen.length ? await db.from("account_signals").select("account_id, seen_on, ingested_at").eq("source", "vendor").eq("expired", false).in("account_id", unseen.map((a) => a.id)).limit(2000) : { data: [] as Array<{ account_id: string; seen_on: string | null; ingested_at: string }> };
   const signalCards: SignalCard[] = unseen.map((a) => {
     const since = (a.signals_reviewed_at as string | null) ?? "";

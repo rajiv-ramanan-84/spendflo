@@ -9,6 +9,8 @@ import { gate } from "./config";
 import { Tracer, loadAgentConfig, monthTotals } from "./store";
 import { runIntegrationTool, type IntegrationTool } from "./integrations";
 import { settingById } from "@/lib/settings/registry";
+import { applyReplan, type ReplanTarget } from "@/lib/replan/service";
+import type { StartRule } from "@/lib/replan/redate";
 
 /**
  * Anything that changes something or spends credits is proposed first and runs only when a person approves.
@@ -31,7 +33,14 @@ export async function proposeSettingAction(db: SupabaseClient, d: { runId: strin
   return { id: data.id as string, title };
 }
 
-export async function decideAction(db: SupabaseClient, user: SessionUser, actionId: string, approve: boolean) {
+export async function proposeReplanAction(db: SupabaseClient, d: { runId: string; threadId: string; userId: string; title: string; target: ReplanTarget; start: StartRule; allowEarlier: boolean; summary: string; steps: number; needsConfirm: boolean; requestText: string }) {
+  const { data, error } = await db.from("agent_actions").insert({ run_id: d.runId, thread_id: d.threadId, proposed_by: d.userId, kind: "replan", tool: "replan", title: d.title, args: { target: d.target, start: d.start, allowEarlier: d.allowEarlier, summary: d.summary, steps: d.steps, needsConfirm: d.needsConfirm, requestText: d.requestText }, est_credits: 0 }).select("id").single();
+  if (error || !data) throw new Error(`Could not save the proposal: ${error?.message}`);
+  await logActivity(db, { entityType: "agent_action", entityId: data.id, action: "proposed", actorId: d.userId, after: { replan: d.target, start: d.start, steps: d.steps, via: "assistant" } });
+  return { id: data.id as string };
+}
+
+export async function decideAction(db: SupabaseClient, user: SessionUser, actionId: string, approve: boolean, opts: { confirmLarge?: boolean } = {}) {
   const { data: a } = await db.from("agent_actions").select("*").eq("id", actionId).maybeSingle();
   if (!a) throw new ActionError("Action not found", 404);
   if (a.status !== "proposed") throw new ActionError("This action was already decided");
@@ -45,6 +54,7 @@ export async function decideAction(db: SupabaseClient, user: SessionUser, action
   }
 
   if (a.kind === "setting") return applySettingAction(db, user, a);
+  if (a.kind === "replan") return applyReplanAction(db, user, a, !!opts.confirmLarge);
   const cfg = await loadAgentConfig(db);
   const month = await monthTotals(db);
   const g = gate(cfg, month, { usd: 0, credits: 0 }, { credits: Number(a.est_credits) });
@@ -101,5 +111,32 @@ async function applySettingAction(db: SupabaseClient, user: SessionUser, a: { id
     const msg = e instanceof Error ? e.message : "The change failed";
     await tracer?.step({ kind: "action", name: `${def.id} (approved)`, status: "error", error: msg, durationMs: Date.now() - t0 });
     return fail(msg, e instanceof ActionError ? e.status : 500);
+  }
+}
+
+/**
+ * Applies an approved re-plan with the approver's own rights. The plan is worked out again now, and if the picture
+ * has moved since the preview (more than a handful of steps either way), it stops and asks to be proposed again.
+ */
+async function applyReplanAction(db: SupabaseClient, user: SessionUser, a: { id: string; run_id: string | null; thread_id: string | null; title: string; args: unknown }, confirmLarge: boolean) {
+  const args = a.args as { target: ReplanTarget; start: StartRule; allowEarlier?: boolean; steps?: number; needsConfirm?: boolean; requestText?: string };
+  // A big change needs the second click. Not confirming leaves the card open so it can still be approved.
+  if (args.needsConfirm && !confirmLarge) throw new ActionError(`This changes ${args.steps ?? "many"} steps. Tick the box on the card to confirm.`, 409, { code: "needs_confirm" });
+  const fail = async (msg: string, status = 400, data?: Record<string, unknown>) => { await db.from("agent_actions").update({ status: "failed", error: msg.slice(0, 500) }).eq("id", a.id); throw new ActionError(msg, status, data); };
+  const tracer = a.run_id ? await Tracer.attach(db, a.run_id) : null;
+  const t0 = Date.now();
+  try {
+    const r = await applyReplan(db, user, args.target, args.start, { allowEarlier: args.allowEarlier, confirmLarge, requestText: args.requestText ?? a.title, expectSteps: args.steps });
+    await db.from("agent_actions").update({ status: "executed", decided_by: user.id, decided_at: new Date().toISOString(), result: { runId: r.runId, steps: r.summary.steps, undoUntil: r.undoUntil } }).eq("id", a.id);
+    await tracer?.step({ kind: "action", name: "replan (approved)", input: { target: args.target, start: args.start }, output: { steps: r.summary.steps }, durationMs: Date.now() - t0 });
+    await logActivity(db, { entityType: "agent_action", entityId: a.id, action: "executed", actorId: user.id, after: { replan: args.target, steps: r.summary.steps, runId: r.runId } });
+    if (a.thread_id) await db.from("agent_messages").insert({ thread_id: a.thread_id, role: "assistant", run_id: a.run_id, content: `Done: ${a.title}. ${r.summary.steps} steps moved. You can undo it for 24 hours from the account or program page.${r.warnings.length ? `\n${r.warnings.join("\n")}` : ""}` });
+    return { status: "executed" as const, result: { steps: r.summary.steps, runId: r.runId } };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "The re-plan failed";
+    await tracer?.step({ kind: "action", name: "replan (approved)", status: "error", error: msg, durationMs: Date.now() - t0 });
+    // Nothing changed and the person can try again: keep the card open for a missing confirmation, close it for everything else.
+    if (e instanceof ActionError && e.data?.code === "needs_confirm") throw e;
+    return fail(msg, e instanceof ActionError ? e.status : 500, e instanceof ActionError ? e.data : undefined);
   }
 }

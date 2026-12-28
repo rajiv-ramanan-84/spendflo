@@ -7,6 +7,10 @@ import { loadCalendarContext } from "@/lib/calendar/context";
 import { loadToday } from "@/lib/data/today";
 import { postMessage, slackConfigured } from "./client";
 import { alertWorthy, morningParent, personThread, replyAlert, type Person } from "./messages";
+import { decideNotice, type NoticeType } from "./gate";
+import { programOfAccount } from "@/lib/programs/service";
+import { effectiveStatus } from "@/lib/programs/status";
+import { logActivity } from "@/lib/activity/log";
 
 /**
  * Posts to #outbound-command. Every post is claimed in slack_posts first, so
@@ -48,6 +52,34 @@ async function send(db: SupabaseClient, claimId: string, channel: string, msg: {
   return { ok: true as const, ts: r.ts };
 }
 
+/** A message the gate held is not lost: it is recorded against the account so anyone can see what was quiet and why. */
+async function recordHeld(db: SupabaseClient, type: NoticeType, accountId: string, reason: string, detail?: Record<string, unknown>) {
+  if (reason === "Turned off in Settings") return;
+  await logActivity(db, { entityType: "account", entityId: accountId, action: "slack_held", actorId: null, after: { type, reason, ...detail } });
+}
+
+/** Direct messages to the account owner and the program owner. Returns how many went out. */
+async function sendDirect(db: SupabaseClient, recipients: Array<string | null | undefined>, msg: { text: string; blocks: unknown[] }) {
+  let n = 0;
+  for (const id of [...new Set(recipients.filter((x): x is string => !!x))]) if ((await postMessage(id, msg)).ok) n++;
+  return n;
+}
+
+/** Replies received in the window that Slack stayed quiet about because their program is muted or paused. */
+async function heldReplyCount(db: SupabaseClient, fromIso: string, toIso: string, now: Date) {
+  const { data: progs } = await db.from("programs").select("id, status, muted_until").in("status", ["muted", "paused"]).is("deleted_at", null);
+  const quiet = (progs ?? []).filter((p) => effectiveStatus(p as { status: string; muted_until: string | null }, now) !== "active").map((p) => p.id as string);
+  if (!quiet.length) return 0;
+  const { data: accts } = await db.from("accounts").select("id").in("program_id", quiet).limit(5000);
+  const ids = (accts ?? []).map((a) => a.id as string);
+  let n = 0;
+  for (let i = 0; i < ids.length; i += 150) {
+    const { count } = await db.from("responses").select("id", { count: "exact", head: true }).in("account_id", ids.slice(i, i + 150)).gte("received_at", fromIso).lt("received_at", toIso).neq("state", "dismissed").not("classification", "in", "(auto_reply,bounce)");
+    n += count ?? 0;
+  }
+  return n;
+}
+
 /**
  * Morning plan: team totals, then one thread reply per person. Safe to call
  * every 15 minutes: it waits for the post time, skips weekends, team
@@ -76,6 +108,7 @@ export async function runMorningPost(db: SupabaseClient, opts: { now?: Date; for
     const team = await loadToday(db, { userId: null, scope: "team", today, ctx });
     const yStart = `${addDays(today, -1)}T00:00:00`;
     const tStart = `${today}T00:00:00`;
+    const heldReplies = await heldReplyCount(db, yStart, tStart, now).catch(() => 0);
     const [{ count: newDrafts }, { count: meetings }, { count: replies }] = await Promise.all([
       db.from("campaigns").select("id", { count: "exact", head: true }).eq("status", "draft").gte("created_at", yStart).is("deleted_at", null),
       db.from("campaigns").select("id", { count: "exact", head: true }).eq("status", "meeting_booked").gte("updated_at", yStart).lt("updated_at", tStart),
@@ -84,7 +117,7 @@ export async function runMorningPost(db: SupabaseClient, opts: { now?: Date; for
     const label = new Date(`${today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
     const r = await send(db, parentClaim.id, s.channel, morningParent(label, {
       dueToday: team.header.dueToday, repliesWaiting: team.header.replies, overdue: team.header.overdue,
-      newDrafts: newDrafts ?? 0, meetingsYesterday: meetings ?? 0, repliesYesterday: replies ?? 0,
+      newDrafts: newDrafts ?? 0, meetingsYesterday: meetings ?? 0, repliesYesterday: replies ?? 0, heldReplies,
     }, appUrl()));
     if (!r.ok) return { posted: false, reason: `Slack refused the post: ${r.error}` };
     parentTs = r.ts;
@@ -115,22 +148,34 @@ export async function runMorningPost(db: SupabaseClient, opts: { now?: Date; for
 export async function sendReplyAlert(db: SupabaseClient, responseId: string) {
   try {
     const s = await settings(db);
-    if (!s.enabled.reply_alert || !slackConfigured() || !s.channel) return { posted: false };
+    if (!slackConfigured() || !s.channel) return { posted: false };
     const { data: r } = await db.from("responses").select("id, account_id, contact_id, track_id, classification, summary, channel, source, state").eq("id", responseId).single();
     if (!r?.account_id || r.state === "dismissed" || !alertWorthy(r.classification)) return { posted: false };
-    const [{ data: a }, { data: c }, { data: t }] = await Promise.all([
+    const [{ data: a }, { data: c }, { data: t }, program] = await Promise.all([
       db.from("accounts").select("id, name, owner_id").eq("id", r.account_id).single(),
       r.contact_id ? db.from("contacts").select("full_name, persona").eq("id", r.contact_id).single() : Promise.resolve({ data: null }),
       r.track_id ? db.from("contact_tracks").select("persona").eq("id", r.track_id).single() : Promise.resolve({ data: null }),
+      programOfAccount(db, r.account_id as string).catch(() => null),
     ]);
+    const decision = decideNotice({ type: "reply_alert", globalOn: !!s.enabled.reply_alert, program, positive: r.classification === "positive" });
+    if (decision.action === "hold") { await recordHeld(db, "reply_alert", a!.id, decision.reason, { responseId, classification: r.classification }); return { posted: false, held: true }; }
     const { data: owner } = a?.owner_id ? await db.from("users").select("name, slack_user_id").eq("id", a.owner_id).single() : { data: null };
     const cl = await claim(db, { post_type: "reply_alert", for_date: todayIn(), dedupe_key: responseId });
     if (!cl.fresh) return { posted: false };
-    const sent = await send(db, cl.id, s.channel, replyAlert({
+    const msg = replyAlert({
       responseId, accountId: a!.id, accountName: a!.name, contactName: c?.full_name ?? null, persona: t?.persona ?? c?.persona ?? null,
       classification: r.classification, summary: r.summary, channel: r.channel, source: r.source,
       owner: owner ? ({ name: owner.name, slackUserId: owner.slack_user_id } satisfies Person) : null,
-    }, appUrl()));
+    }, appUrl());
+    if (decision.action === "direct") {
+      // Quiet program, positive reply: the account owner and the program owner hear about it, the channel does not.
+      const { data: po } = program?.owner_id ? await db.from("users").select("slack_user_id").eq("id", program.owner_id).maybeSingle() : { data: null };
+      const sent = await sendDirect(db, [owner?.slack_user_id as string | null, po?.slack_user_id as string | null], { ...msg, text: `${msg.text} (${decision.reason}, so only you are told)` });
+      if (!sent) { await db.from("slack_posts").delete().eq("id", cl.id); await recordHeld(db, "reply_alert", a!.id, `${decision.reason}, and no one with a Slack ID to tell`, { responseId }); return { posted: false, held: true }; }
+      await logActivity(db, { entityType: "account", entityId: a!.id, action: "slack_direct", actorId: null, after: { type: "reply_alert", reason: decision.reason, responseId } });
+      return { posted: true, direct: true };
+    }
+    const sent = await send(db, cl.id, decision.channel ?? s.channel, msg);
     return { posted: sent.ok };
   } catch (e) {
     console.error("Slack reply alert failed:", e);
@@ -145,12 +190,14 @@ export async function postAccountNote(db: SupabaseClient, accountId: string, key
     if (!slackConfigured() || !s.channel) return { posted: false };
     const { data: a } = await db.from("accounts").select("id, name, owner_id").eq("id", accountId).single();
     if (!a) return { posted: false };
+    const decision = decideNotice({ type: "account_note", globalOn: s.enabled.account_note !== false, program: await programOfAccount(db, accountId).catch(() => null) });
+    if (decision.action !== "post") { if (decision.action === "hold") await recordHeld(db, "account_note", a.id, decision.reason, { text }); return { posted: false, held: true }; }
     const { data: owner } = a.owner_id ? await db.from("users").select("name, slack_user_id").eq("id", a.owner_id).single() : { data: null };
     const cl = await claim(db, { post_type: "account_note", for_date: todayIn(), dedupe_key: key });
     if (!cl.fresh) return { posted: false };
     const who = owner ? (owner.slack_user_id ? `<@${owner.slack_user_id}>` : owner.name) : "";
     const link = `${appUrl()}/accounts/${a.id}`;
-    const r = await send(db, cl.id, s.channel, { text: `${a.name}: ${text}`, blocks: [{ type: "section", text: { type: "mrkdwn", text: `*<${link}|${a.name.replace(/[<>&]/g, "")}>* · ${text}${who ? ` ${who}` : ""}` } }] });
+    const r = await send(db, cl.id, decision.channel ?? s.channel, { text: `${a.name}: ${text}`, blocks: [{ type: "section", text: { type: "mrkdwn", text: `*<${link}|${a.name.replace(/[<>&]/g, "")}>* · ${text}${who ? ` ${who}` : ""}` } }] });
     return { posted: r.ok };
   } catch (e) {
     console.error("Slack account note failed:", e);

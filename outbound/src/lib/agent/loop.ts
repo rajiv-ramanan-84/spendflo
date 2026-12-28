@@ -18,7 +18,7 @@ export type AgentEvent =
   | { type: "run"; runId: string }
   | { type: "text"; delta: string }
   | { type: "tool"; name: string; status: "start" | "ok" | "error" | "blocked"; ms?: number }
-  | { type: "action"; actionId: string; title: string; estCredits: number; summary?: string }
+  | { type: "action"; actionId: string; title: string; estCredits: number; summary?: string; kind?: "setting" | "replan"; needsConfirm?: boolean }
   | { type: "warn"; text: string }
   | { type: "done"; usd: number; credits: number; status: string }
   | { type: "error"; message: string };
@@ -125,7 +125,7 @@ export async function runAgent(d: {
           if (reg.builtin) {
             const parsed = reg.builtin.schema.safeParse(input);
             if (!parsed.success) throw new Error(`Bad arguments: ${parsed.error.issues[0]?.message}`);
-            const run = { runId: tracer.runId, threadId, onAction: (x: { id: string; title: string; summary: string; settingId: string; input: unknown }) => { emit({ type: "action", actionId: x.id, title: x.title, estCredits: 0, summary: x.summary }); void tracer.step({ kind: "approval", name: `setting: ${x.settingId}`, status: "pending", input: x.input, output: { actionId: x.id } }); } };
+            const run = { runId: tracer.runId, threadId, onAction: (x: { id: string; title: string; summary: string; settingId: string; input: unknown; kind?: "setting" | "replan"; needsConfirm?: boolean }) => { emit({ type: "action", actionId: x.id, title: x.title, estCredits: 0, summary: x.summary, kind: x.kind ?? "setting", needsConfirm: x.needsConfirm }); void tracer.step({ kind: "approval", name: `${x.kind ?? "setting"}: ${x.settingId}`, status: "pending", input: x.input, output: { actionId: x.id } }); } };
             const out = await reg.builtin.run({ db, user, cfg, run }, parsed.data as never);
             await tracer.step({ kind: "tool", name: use.name, input, output: out, durationMs: Date.now() - ts });
             results.push({ type: "tool_result", tool_use_id: use.id, content: forModel(out, cfg.maxToolOutputChars) });
