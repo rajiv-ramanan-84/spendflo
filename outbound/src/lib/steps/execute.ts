@@ -18,8 +18,9 @@ import { bodyText, stripQuoted } from "@/lib/responses/parse";
 import type { SessionUser } from "@/lib/auth/session";
 
 /**
- * Executing steps from Today (PRD M5). Humans send every touch: these actions
- * prepare (a Gmail draft, text to copy) and record (done, skipped, snoozed).
+ * Executing steps from Today (PRD M5). A person triggers every touch: these actions
+ * prepare (a Gmail draft, text to copy) and record (done, skipped, snoozed). Email can also go
+ * out from the app itself, but only on a click or a queue someone approved (see lib/sending/app-send.ts).
  * Any teammate may mark a step done for someone else; it is logged as theirs.
  */
 
@@ -56,7 +57,9 @@ export async function createGmailDraftForStep(db: SupabaseClient, user: SessionU
   let p = await preparedCopy(db, stepId);
   if (p.step.channel !== "email") throw new ActionError("Only email steps create Gmail drafts");
   if (!OPEN_STEP.includes(p.step.status)) throw new ActionError("This step is already closed");
-  if (p.step.assignee_id !== user.id) throw new ActionError(`This email is sent by ${p.sender?.name ?? "someone else"}, so the draft goes in their Gmail. Ask them, or reassign the step to yourself.`, 403);
+  // Someone else's email: only a manager or admin may handle it, and only through a shared inbox (the next check below).
+  const forOthers = p.step.assignee_id !== user.id;
+  if (forOthers && user.role !== "admin" && user.role !== "manager") throw new ActionError(`This email is sent by ${p.sender?.name ?? "someone else"}, so the draft goes in their Gmail. Ask them, or reassign the step to yourself.`, 403);
   if (p.contact.do_not_contact || p.contact.exclude) throw new ActionError("This contact is marked do not contact");
   if (!p.contact.email || p.contact.bounced) throw new ActionError("This contact has no working email. Switch the step to LinkedIn.");
   if (p.unresolved) throw new ActionError("Fix the placeholder in the copy before creating the draft");
@@ -66,6 +69,7 @@ export async function createGmailDraftForStep(db: SupabaseClient, user: SessionU
   const { data: last } = await db.from("steps").select("sent_from").eq("contact_id", p.contact.id).eq("channel", "email").eq("status", "done").not("sent_from", "is", null).order("completed_at", { ascending: false }).limit(1).maybeSingle();
   const check = await checkBeforeDraft(db, user, { id: stepId, contactId: p.contact.id, assigneeId: p.step.assignee_id as string, sendFromMailboxId: p.step.send_from_mailbox_id, gmailThreadId: p.step.gmail_thread_id }, { mailboxId: opts.mailboxId, override: opts.override, lastSentFrom: (last?.sent_from as string | null) ?? null });
   const mailboxId = check.inbox.mailboxId;
+  if (forOthers && !mailboxId) throw new ActionError(`This email goes from ${p.sender?.name ?? "someone"}'s own Gmail, so only they can send it. Reassign the step to yourself or send it from a shared inbox.`, 403);
   // A different inbox may write as a different person, so the copy is resolved again for it.
   if (mailboxId !== (p.sender?.mailboxId ?? null)) p = await preparedCopy(db, stepId, mailboxId);
   const switched = (p.step.sent_from ?? null) !== null && String(p.step.sent_from).toLowerCase() !== check.inbox.email.toLowerCase();
@@ -96,7 +100,7 @@ export async function createGmailDraftForStep(db: SupabaseClient, user: SessionU
   if (saveErr) throw new ActionError(`The draft was made in Gmail but could not be saved: ${saveErr.message}`, 500);
   await logActivity(db, { entityType: "step", entityId: stepId, action: "gmail_draft_created", actorId: user.id, after: { draftId: draft.id, from: from.email } });
   const notice: SendingNotice = check.notice;
-  return { draftId: draft.id, link: gmailDraftLink(from.email, draft.message.id), from: from.email, fromName: from.name, notice };
+  return { draftId: draft.id, link: gmailDraftLink(from.email, draft.message.id), from: from.email, fromName: from.name, notice, mailboxId, assigneeId: p.step.assignee_id as string };
 }
 
 export async function markDone(db: SupabaseClient, user: SessionUser, stepId: string, opts: { note?: string | null; callOutcome?: "connected" | "voicemail" | "no_answer" | null; sentBody?: string | null; sentAt?: string | null; sentFrom?: string | null } = {}) {

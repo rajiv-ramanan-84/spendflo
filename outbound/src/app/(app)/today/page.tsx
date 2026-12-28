@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Send } from "lucide-react";
 import { requireUser } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { loadCalendarContext } from "@/lib/calendar/context";
@@ -32,6 +33,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const data = await loadToday(db, { userId: user.id, scope, today, ctx });
   const admin = supabaseAdmin();
   const sending = admin && user.id ? await inboxesForUser(admin, user.id).catch(() => null) : null;
+  const readyToSend = data.steps.filter((t) => t.channel === "email" && t.state === "ready" && (t.bucket === "today" || t.bucket === "overdue") && t.assignee_id === user.id).length;
   const dateLabel = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date());
 
   return (
@@ -39,6 +41,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PageHeader eyebrow={dateLabel} title={`${greeting()}, ${user.name.split(" ")[0]}`} subtitle={data.header.replies ? "Replies first, then your tasks." : "Here's what moves today."} />
         <div className="mb-6 flex items-end gap-3 text-sm">
+         {sending && sending.cfg.appSend ? (
+          <Link href="/send-queue" className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 font-medium text-ink-900 hover:border-brand-200">
+            <Send size={14} className="text-brand-600" /> Send queue{readyToSend ? <span className="rounded-full bg-brand-50 px-1.5 text-xs tabular-nums text-brand-700">{readyToSend}</span> : null}
+          </Link>
+         ) : null}
          {sending ? <SendingMeter inboxes={sending.inboxes} canTune={user.role !== "member"} /> : null}
          <div className="flex gap-1">
           {(["mine", "team"] as const).map((s) => (

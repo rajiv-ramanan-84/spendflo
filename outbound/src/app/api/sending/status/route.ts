@@ -5,6 +5,6 @@ import { inboxesForUser } from "@/lib/sending/usage";
 export async function GET() {
   return withUser(async ({ user, db }) => {
     const { inboxes, cfg, day } = await inboxesForUser(db, user.id!);
-    return { inboxes, day, warnAt: cfg.warnAt, max: cfg.perAddressMax };
+    return { inboxes, day, warnAt: cfg.warnAt, max: cfg.perAddressMax, appSend: cfg.appSend };
   });
 }

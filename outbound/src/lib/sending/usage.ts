@@ -63,7 +63,7 @@ export async function sentTodayByAddress(db: SupabaseClient, emails: string[], d
   return out;
 }
 
-async function coreSet(db: SupabaseClient, cfg: SendingConfig) {
+export async function coreSet(db: SupabaseClient, cfg: SendingConfig) {
   const { data } = await db.from("users").select("email").eq("active", true);
   return coreDomainSet(cfg, (data ?? []).map((u) => u.email as string));
 }

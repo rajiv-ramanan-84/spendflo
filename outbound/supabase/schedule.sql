@@ -31,3 +31,5 @@ select cron.schedule('occ-drafts', '*/5 * * * *', $$select app_call('/api/cron/c
 select cron.schedule('occ-archive-files', '30 20 * * *', $$select app_call('/api/cron/archive-files')$$);
 -- Sending domains (SPF, DKIM, DMARC) re-checked and bouncing inboxes paused: 03:00 IST daily
 select cron.schedule('occ-sending-check', '30 21 * * *', $$select app_call('/api/cron/sending-check')$$);
+-- Send queue: every minute, send the next due email from each inbox that has bulk-queued mail
+select cron.schedule('occ-send-queue', '* * * * *', $$select app_call('/api/cron/send-queue')$$);

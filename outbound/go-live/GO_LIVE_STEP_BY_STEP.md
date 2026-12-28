@@ -100,7 +100,7 @@ https://www.googleapis.com/auth/gmail.compose
 https://www.googleapis.com/auth/gmail.readonly
 ```
 
-Click **Add to table**, then **Update**, then **Save**. The app only ever creates drafts and reads replies. It never sends.
+Click **Add to table**, then **Update**, then **Save**. The app creates drafts and reads replies. Google's draft permission also covers sending, so the Send button works with no extra step, but an email only goes out when a person presses Send or approves the send queue. It never sends on its own.
 
 2.5 Create the sign-in client. Open **Clients > Create client**.
 - Application type: **Web application**. Name: `Outbound app`

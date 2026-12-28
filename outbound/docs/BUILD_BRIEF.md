@@ -8,7 +8,7 @@ An internal outbound execution app for four users at Spendflo (Rajiv, Sid, Mouli
 
 Non-negotiables:
 
-- Nothing is ever sent automatically. The app creates Gmail drafts, copies LinkedIn text and shows call scripts. Humans send.
+- Nothing is ever sent automatically. The app creates Gmail drafts, copies LinkedIn text and shows call scripts. Email goes out only when a person presses Send (one email, with a 15 second undo) or approves a send queue. LinkedIn and calls are always done by hand.
 - No step is ever scheduled on a weekend or holiday (PRD M4, working calendar).
 - The Google Sheet is the master for accounts and contacts. The app writes back only four columns (PRD M1).
 - Every detected reply becomes a confirm card. Nothing changes silently (PRD M10).

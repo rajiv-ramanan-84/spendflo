@@ -19,6 +19,9 @@ export async function loadSendingConfig(db: SupabaseClient): Promise<SendingConf
     bouncePausePct: Number(data.bounce_pause_pct) || DEFAULT_SENDING.bouncePausePct,
     bounceMinSample: Number(data.bounce_min_sample) || DEFAULT_SENDING.bounceMinSample,
     optoutLine: (data.optout_line as string | null) ?? null,
+    appSend: data.app_send !== false,
+    bulkMax: Number(data.bulk_max) || DEFAULT_SENDING.bulkMax,
+    paceSeconds: Number(data.pace_seconds) || DEFAULT_SENDING.paceSeconds,
   };
 }
 
@@ -34,6 +37,9 @@ export const SendingInput = z
     bouncePausePct: z.number().min(0.5).max(100),
     bounceMinSample: z.number().int().min(5).max(1000),
     optoutLine: z.string().trim().max(300).nullable(),
+    appSend: z.boolean(),
+    bulkMax: z.number().int().min(1).max(500),
+    paceSeconds: z.number().int().min(20).max(900),
   })
   .partial();
 
@@ -55,6 +61,9 @@ export async function saveSendingConfig(db: SupabaseClient, user: SessionUser, i
     bounce_pause_pct: next.bouncePausePct,
     bounce_min_sample: next.bounceMinSample,
     optout_line: next.optoutLine || null,
+    app_send: next.appSend,
+    bulk_max: next.bulkMax,
+    pace_seconds: next.paceSeconds,
     updated_by: user.id,
     updated_at: new Date().toISOString(),
   }).eq("id", true);
