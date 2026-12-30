@@ -9,7 +9,7 @@ import { postMessage, slackConfigured } from "./client";
 export const SlackSettingsInput = z.object({
   channelId: z.string().trim().regex(/^[CG][A-Z0-9]{6,}$/, "Channel ID looks like C0123ABCD (right-click the channel, Copy link)").or(z.literal("")),
   morningTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  enabled: z.object({ morning: z.boolean(), reply_alert: z.boolean() }),
+  enabled: z.object({ morning: z.boolean(), reply_alert: z.boolean(), account_note: z.boolean().optional() }),
   handles: z.array(z.object({ userId: z.string().uuid(), slackUserId: z.string().trim().regex(/^[UW][A-Z0-9]{6,}$/, "Slack member IDs look like U0123ABCD").or(z.literal("")) })),
 });
 
@@ -23,7 +23,7 @@ export async function loadSlackSettings(db: SupabaseClient) {
     envChannel: !!process.env.SLACK_CHANNEL_ID,
     connected: slackConfigured(),
     morningTime: (s?.slack_post_times as { morning?: string })?.morning ?? "08:30",
-    enabled: { morning: !!(s?.slack_posts_enabled as Record<string, boolean>)?.morning, reply_alert: !!(s?.slack_posts_enabled as Record<string, boolean>)?.reply_alert },
+    enabled: { morning: !!(s?.slack_posts_enabled as Record<string, boolean>)?.morning, reply_alert: !!(s?.slack_posts_enabled as Record<string, boolean>)?.reply_alert, account_note: (s?.slack_posts_enabled as Record<string, boolean>)?.account_note !== false },
     users: (users ?? []).map((u) => ({ id: u.id as string, name: u.name as string, email: u.email as string, slackUserId: (u.slack_user_id as string | null) ?? "" })),
   };
 }

@@ -1,3 +1,4 @@
+import { pausedAccountIds } from "@/lib/programs/service";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { todayIn } from "@/lib/calendar/dates";
@@ -176,6 +177,11 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
     Promise.all(chunks(contactIds).map((c) => db.from("responses").select("contact_id").in("contact_id", c))).then((r) => r.flatMap((x) => x.data ?? [])),
     assigneeIds.length ? db.from("users").select("id, name").in("id", assigneeIds) : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
   ]);
+  const paused = await pausedAccountIds(db);
+  if (paused.size) {
+    const pausedCamps = new Set(camps.filter((c) => paused.has(c.account_id as string)).map((c) => c.id as string));
+    for (let i = steps.length - 1; i >= 0; i--) if (pausedCamps.has(steps[i].campaign_id as string)) steps.splice(i, 1);
+  }
   const accountIds = [...new Set(camps.map((c) => c.account_id as string))];
   const accounts = await Promise.all(chunks(accountIds).map((c) => db.from("accounts").select("id, name, tier").in("id", c))).then((r) => r.flatMap((x) => x.data ?? []));
 

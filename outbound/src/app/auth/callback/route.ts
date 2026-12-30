@@ -5,7 +5,7 @@ import { findTeamUser, recordLogin } from "@/lib/auth/team";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 function safeNext(next: string | null) {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/today";
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/home";
 }
 
 export async function GET(request: NextRequest) {

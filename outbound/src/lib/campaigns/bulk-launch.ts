@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SessionUser } from "@/lib/auth/session";
 import { ActionError, canEdit, launchCampaign } from "./actions";
 import { canLaunch, type ReviewFlag } from "./launch";
+import { pausedAccountIds } from "@/lib/programs/service";
 
 const MAX_ACCOUNTS = 25;
 
@@ -22,6 +23,7 @@ export async function planBulkLaunch(db: SupabaseClient, user: SessionUser, acco
     db.from("accounts").select("id, name, owner_id, archived, do_not_contact").in("id", ids).is("deleted_at", null),
     db.from("campaigns").select("id, account_id, status, owner_id, review, review_flags_cleared, created_at").in("account_id", ids).is("deleted_at", null).in("status", ["draft", "active", "paused", "responded", "meeting_booked"]).order("created_at", { ascending: false }),
   ]);
+  const paused = await pausedAccountIds(db);
   const draftIds = (camps ?? []).filter((c) => c.status === "draft").map((c) => c.id as string);
   const { data: steps } = draftIds.length ? await db.from("steps").select("campaign_id, due_date").in("campaign_id", draftIds).is("deleted_at", null).not("due_date", "is", null) : { data: [] as Array<{ campaign_id: string; due_date: string }> };
   const dated = new Map<string, number>();
@@ -33,6 +35,7 @@ export async function planBulkLaunch(db: SupabaseClient, user: SessionUser, acco
     const base = { accountId: a.id as string, name: a.name as string, campaignId: null as string | null, flags: [] as string[] };
     const live = mine.find((c) => c.status !== "draft");
     const draft = mine.find((c) => c.status === "draft");
+    if (paused.has(a.id as string)) { plan.skipped.push({ ...base, reason: "Its program is paused" }); continue; }
     if (a.archived || a.do_not_contact) { plan.skipped.push({ ...base, reason: a.do_not_contact ? "Do not contact" : "Archived" }); continue; }
     if (live) { plan.skipped.push({ ...base, reason: "Already has a live campaign" }); continue; }
     if (!draft) { plan.skipped.push({ ...base, reason: "No draft yet" }); continue; }

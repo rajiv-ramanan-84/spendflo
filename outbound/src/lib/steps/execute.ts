@@ -1,3 +1,4 @@
+import { assertNotPaused } from "@/lib/programs/service";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { todayIn, type IsoDate } from "@/lib/calendar/dates";
@@ -57,6 +58,7 @@ export async function createGmailDraftForStep(db: SupabaseClient, user: SessionU
   let p = await preparedCopy(db, stepId);
   if (p.step.channel !== "email") throw new ActionError("Only email steps create Gmail drafts");
   if (!OPEN_STEP.includes(p.step.status)) throw new ActionError("This step is already closed");
+  await assertNotPaused(db, p.account.id);
   // Someone else's email: only a manager or admin may handle it, and only through a shared inbox (the next check below).
   const forOthers = p.step.assignee_id !== user.id;
   if (forOthers && user.role !== "admin" && user.role !== "manager") throw new ActionError(`This email is sent by ${p.sender?.name ?? "someone else"}, so the draft goes in their Gmail. Ask them, or reassign the step to yourself.`, 403);

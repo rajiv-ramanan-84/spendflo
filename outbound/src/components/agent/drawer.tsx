@@ -9,7 +9,7 @@ import { BookmarkPlus, Check, Copy, FileText, History, Loader2, MessageSquarePlu
 import { cn } from "@/lib/cn";
 import { ACCEPT, extractText } from "@/lib/agent/extract";
 
-type Action = { id: string; title: string; status: "proposed" | "approved" | "rejected" | "executed" | "failed"; est_credits: number; run_id?: string | null; summary?: string | null };
+type Action = { id: string; title: string; status: "proposed" | "approved" | "rejected" | "executed" | "failed"; est_credits: number; run_id?: string | null; summary?: string | null; kind?: string | null; needs_confirm?: string | boolean | null; needsConfirm?: boolean; steps?: string | null };
 type Ctx = { type: "account" | "contact"; id: string; label: string; auto?: boolean };
 type FileChip = { key: string; id?: string; name: string; status: "reading" | "ready" | "error"; tokens?: number; phones?: number; emails?: number; error?: string };
 type Meta = { contexts?: Ctx[]; files?: Array<{ id: string; name: string }> };
@@ -189,7 +189,7 @@ export function AgentDrawer({ priceIn }: { priceIn: number }) {
           else if (e.type === "run") setMsgs((m) => m.map((x) => (x.id === aid ? { ...x, runId: e.runId } : x)));
           else if (e.type === "text") setMsgs((m) => m.map((x) => (x.id === aid ? { ...x, content: x.content + e.delta } : x)));
           else if (e.type === "tool") setLive((l) => (e.status === "start" ? [...l, TOOL_LABEL(e.name)] : l));
-          else if (e.type === "action") setMsgs((m) => m.map((x) => (x.id === aid ? { ...x, actions: [...(x.actions ?? []), { id: e.actionId, title: e.title, status: "proposed", est_credits: e.estCredits, summary: e.summary }] } : x)));
+          else if (e.type === "action") setMsgs((m) => m.map((x) => (x.id === aid ? { ...x, actions: [...(x.actions ?? []), { id: e.actionId, title: e.title, status: "proposed", est_credits: e.estCredits, summary: e.summary, kind: e.kind, needsConfirm: e.needsConfirm }] } : x)));
           else if (e.type === "warn") setWarn(e.text);
           else if (e.type === "done") setMsgs((m) => m.map((x) => (x.id === aid ? { ...x, cost: { usd: e.usd, credits: e.credits } } : x)));
           else if (e.type === "error") setErr(e.message);
@@ -200,9 +200,11 @@ export function AgentDrawer({ priceIn }: { priceIn: number }) {
     } finally { setBusy(false); setLive([]); abort.current = null; void loadThreads(); }
   }
 
+  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+  const bigChange = (a: Action) => a.needsConfirm === true || a.needs_confirm === true || a.needs_confirm === "true";
   async function decide(a: Action, approve: boolean) {
     setMsgs((m) => m.map((x) => ({ ...x, actions: x.actions?.map((y) => (y.id === a.id ? { ...y, status: approve ? "approved" : "rejected" } : y)) })));
-    const r = await j(`/api/agent/actions/${a.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approve }) });
+    const r = await j(`/api/agent/actions/${a.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ approve, confirmLarge: approve && bigChange(a) ? !!confirmed[a.id] : undefined }) });
     if (!r.ok) setErr(r.error);
     if (threadId) await openThread(threadId);
   }
@@ -256,10 +258,11 @@ export function AgentDrawer({ priceIn }: { priceIn: number }) {
                     {m.content ? <Markdown text={m.content} /> : busy && i === msgs.length - 1 ? <span className="inline-flex items-center gap-2 text-sm text-ink-400"><Loader2 size={14} className="animate-spin" /> {live.length ? `Using ${live[live.length - 1]}` : "Thinking"}</span> : null}
                     {m.actions?.map((a) => (
                       <div key={a.id} className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
-                        <div className="flex items-start justify-between gap-2"><span className="font-medium">{a.summary ? "Change a setting" : a.title}</span><span className="shrink-0 text-xs text-ink-500">{STATUS_LABEL[a.status]}</span></div>
+                        <div className="flex items-start justify-between gap-2"><span className="font-medium">{a.kind === "replan" ? "Re-plan dates" : a.summary ? "Change a setting" : a.title}</span><span className="shrink-0 text-xs text-ink-500">{STATUS_LABEL[a.status]}</span></div>
                         {a.summary ? <p className="mt-1 whitespace-pre-wrap break-words text-xs text-ink-700">{a.summary}</p> : null}
                         <p className="mt-0.5 text-xs text-ink-500">{a.est_credits ? `About ${a.est_credits} Tapistro credits. ` : ""}{a.status === "proposed" ? "Nothing has changed yet." : ""}</p>
-                        {a.status === "proposed" ? <div className="mt-2 flex gap-2"><button onClick={() => void decide(a, true)} className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700"><Check size={13} /> Approve</button><button onClick={() => void decide(a, false)} className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-medium hover:bg-canvas">Reject</button></div> : null}
+                        {a.status === "proposed" && bigChange(a) ? <label className="mt-2 flex items-start gap-2 text-xs text-ink-900"><input type="checkbox" className="mt-0.5 accent-brand-500" checked={!!confirmed[a.id]} onChange={(e) => setConfirmed((c) => ({ ...c, [a.id]: e.target.checked }))} /> I have read the summary and want to make this big change.</label> : null}
+                        {a.status === "proposed" ? <div className="mt-2 flex gap-2"><button disabled={bigChange(a) && !confirmed[a.id]} onClick={() => void decide(a, true)} className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"><Check size={13} /> Approve</button><button onClick={() => void decide(a, false)} className="rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-medium hover:bg-canvas">Reject</button></div> : null}
                       </div>
                     ))}
                     {m.content && !(busy && i === msgs.length - 1) ? (
