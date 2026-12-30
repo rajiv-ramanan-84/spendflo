@@ -11,6 +11,9 @@ const Body = z.object({
   slackChannelId: z.string().trim().regex(/^[CG][A-Z0-9]{6,}$/, "Channel ID looks like C0123ABCD").or(z.literal("")).nullish(),
   notify: z.record(z.string(), z.boolean()).optional(),
   alwaysPositive: z.boolean().optional(),
+  targets: z.object({ launched: z.number().int().min(0).max(100000).nullish(), penetration: z.number().min(0).max(100).nullish(), replies: z.number().int().min(0).max(100000).nullish(), meetings: z.number().int().min(0).max(100000).nullish() }).optional(),
+  startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).nullish(),
+  endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).nullish(),
 });
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

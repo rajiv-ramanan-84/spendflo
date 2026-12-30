@@ -8,8 +8,8 @@ import { addDays, type IsoDate } from "@/lib/calendar/dates";
  * Meeting. One definition, used everywhere.
  */
 
-export type MAccount = { id: string; name: string; tier: string | null; segment: string | null; owner_id: string | null; archived: boolean };
-export type MContact = { id: string; account_id: string; engagement_status: string };
+export type MAccount = { id: string; name: string; tier: string | null; segment: string | null; owner_id: string | null; archived: boolean; play?: string | null; play_level?: string | null };
+export type MContact = { id: string; account_id: string; engagement_status: string; persona?: string | null };
 export type MCampaign = { id: string; account_id: string; owner_id: string; status: string; updated_at: string };
 export type MTrack = { id: string; status: string };
 export type MStep = { id: string; campaign_id: string; track_id: string; contact_id: string; assignee_id: string | null; channel: string; status: string; due_date: string | null; completed_at: string | null; completed_by: string | null };
@@ -18,7 +18,7 @@ export type MVersion = { campaign_id: string; reason: string; created_at: string
 export type MUser = { id: string; name: string };
 
 export type Snapshot = { accounts: MAccount[]; contacts: MContact[]; campaigns: MCampaign[]; tracks: MTrack[]; steps: MStep[]; responses: MResponse[]; versions: MVersion[]; users: MUser[] };
-export type Filters = { ownerId?: string | null; tier?: string | null; segment?: string | null; from: IsoDate; today: IsoDate; now: Date };
+export type Filters = { ownerId?: string | null; tier?: string | null; segment?: string | null; /** Only these accounts, for one program. */ accountIds?: ReadonlySet<string> | null; from: IsoDate; today: IsoDate; now: Date };
 
 const LIVE = new Set(["active", "responded", "meeting_booked"]);
 const OPEN = new Set(["upcoming", "due", "overdue"]);
@@ -64,7 +64,7 @@ export type MotionRow = {
 };
 
 export function computeMetrics(s: Snapshot, f: Filters) {
-  const inScope = (a: MAccount) => !a.archived && (!f.ownerId || a.owner_id === f.ownerId) && (!f.tier || a.tier === f.tier) && (!f.segment || a.segment === f.segment);
+  const inScope = (a: MAccount) => !a.archived && (!f.accountIds || f.accountIds.has(a.id)) && (!f.ownerId || a.owner_id === f.ownerId) && (!f.tier || a.tier === f.tier) && (!f.segment || a.segment === f.segment);
   const accounts = s.accounts.filter(inScope);
   const accountIds = new Set(accounts.map((a) => a.id));
   const accountById = new Map(s.accounts.map((a) => [a.id, a]));

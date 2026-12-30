@@ -12,6 +12,7 @@ import { EngagementChip, type EngagementStatus } from "@/components/ui/chip";
 import { Avatar } from "@/components/ui/avatar";
 import { ChannelIcon } from "@/components/ui/channel";
 import { StepEditor } from "./step-editor";
+import { ReplanPanel } from "@/components/replan/replan-panel";
 import { cn } from "@/lib/cn";
 
 type Contact = {
@@ -44,6 +45,8 @@ export function ContactRows(props: {
   users: UserLite[];
   campaignStatus: string | null;
   canEdit: boolean;
+  /** Set when this person's dates can be moved: a live campaign in a program that is not paused. */
+  replan?: { canPullEarlier: boolean };
   projections?: Projection[];
   /** Wave order from the attack plan: who gets reached first sits on top. */
   groups?: Array<{ key: string; label: string; hint?: string; contactIds: string[]; collapsed?: boolean }>;
@@ -90,6 +93,7 @@ export function ContactRows(props: {
                   {c.changed_flag ? <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Contact changed</span> : null}
                   {c.bounced ? <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Email bounced</span> : null}
                 </div>
+                {props.replan && t && !blocked && t.status !== "stopped" ? <div className="mt-2"><ReplanPanel scope="person" id={c.id} label={c.full_name} today={props.today} canPullEarlier={props.replan.canPullEarlier} latest={null} compact /></div> : null}
               </div>
 
               <div className="min-w-0">

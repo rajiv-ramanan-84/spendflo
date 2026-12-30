@@ -4,11 +4,15 @@ import { ChevronLeft } from "lucide-react";
 import { NoAccess, PageFrame } from "@/components/settings/page-frame";
 import { ProgramControls } from "@/components/programs/program-controls";
 import { ProgramNotify } from "@/components/programs/program-notify";
+import { ProgramGoals } from "@/components/programs/program-goals";
+import { ProgramSheet } from "@/components/programs/program-sheet";
+import { getProgramSource, suggestCode } from "@/lib/programs/source";
 import { ReplanPanel } from "@/components/replan/replan-panel";
 import { Card } from "@/components/ui/card";
 import { todayIn } from "@/lib/calendar/dates";
 import { openSettings } from "@/lib/settings/open";
 import { accountCounts, getProgram } from "@/lib/programs/service";
+import { LayoutDashboard } from "lucide-react";
 import { effectiveStatus, statusLabel } from "@/lib/programs/status";
 import { latestUndoable } from "@/lib/replan/service";
 
@@ -26,6 +30,9 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
     db.from("users").select("id, name").eq("active", true).order("name"),
     db.from("activity_log").select("action, actor_id, at, after").eq("entity_type", "program").eq("entity_id", id).order("id", { ascending: false }).limit(8),
   ]);
+  const source = await getProgramSource(db, id);
+  const { data: win } = await db.from("programs").select("starts_on, ends_on").eq("id", id).maybeSingle();
+  const robotEmail = (() => { try { return (JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON ?? "{}") as { client_email?: string }).client_email ?? null; } catch { return null; } })();
   const nameOf = new Map((people ?? []).map((u) => [u.id as string, u.name as string]));
   const s = effectiveStatus(program);
   const today = todayIn();
@@ -33,12 +40,26 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
 
   return (
     <PageFrame item={{ ...item, label: program.name, blurb: program.description || item.blurb }} db={db}
-      action={<Link href="/settings/programs" className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline"><ChevronLeft size={15} /> All programs</Link>}>
+      action={<div className="flex items-center gap-4"><Link href={`/programs/${id}`} className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline"><LayoutDashboard size={15} /> Dashboard</Link><Link href="/settings/programs" className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:underline"><ChevronLeft size={15} /> All programs</Link></div>}>
       <Card className="p-5 md:p-6">
         <h2 className="text-[15px] font-semibold">Status</h2>
         <p className="mb-4 mt-0.5 text-sm text-ink-500">{counts.get(id) ?? 0} accounts. Active is normal, Muted keeps Slack quiet, Paused stops the motion.</p>
         <ProgramControls id={id} name={program.name} status={s} label={statusLabel(program)} pauseReason={program.pause_reason} today={today} canManage={manage} />
       </Card>
+
+      <Card className="p-5 md:p-6">
+        <h2 className="text-[15px] font-semibold">Dates and targets</h2>
+        <p className="mb-4 mt-0.5 text-sm text-ink-500">The dashboard counts from the start date and shows whether you are ahead or behind an even pace to each target.</p>
+        <ProgramGoals id={id} canManage={manage} startsOn={(win?.starts_on as string | null) ?? ""} endsOn={(win?.ends_on as string | null) ?? ""} targets={program.targets ?? {}} />
+      </Card>
+
+      {program.is_default ? null : (
+        <Card className="p-5 md:p-6">
+          <h2 className="text-[15px] font-semibold">Program sheet</h2>
+          <p className="mb-4 mt-0.5 text-sm text-ink-500">Give this program its own Google Sheet. New accounts from it join this program, and its status is written back to it. The original sheet is not touched.</p>
+          <ProgramSheet id={id} canManage={manage} suggestedCode={suggestCode(program.name)} robotEmail={robotEmail} source={source ? { sheetId: source.sheetId, masterTab: source.masterTab, contactsTab: source.contactsTab, idCode: source.idCode, enabled: source.enabled, lastSyncedAt: source.lastSyncedAt, lastStatus: source.lastStatus, lastError: source.lastError } : null} />
+        </Card>
+      )}
 
       <Card className="p-5 md:p-6">
         <h2 className="text-[15px] font-semibold">Dates</h2>

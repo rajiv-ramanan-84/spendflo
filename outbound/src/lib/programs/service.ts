@@ -85,6 +85,10 @@ const Settings = z.object({
   slackChannelId: z.string().trim().regex(/^[CG][A-Z0-9]{6,}$/, "Channel ID looks like C0123ABCD").or(z.literal("")).nullish(),
   notify: z.record(z.string(), z.boolean()).optional(),
   alwaysPositive: z.boolean().optional(),
+  /** What the program is aiming for, counted from its start date. Empty or missing keys mean no target. */
+  targets: z.object({ launched: z.number().int().min(0).max(100000).nullish(), penetration: z.number().min(0).max(100).nullish(), replies: z.number().int().min(0).max(100000).nullish(), meetings: z.number().int().min(0).max(100000).nullish() }).optional(),
+  startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).nullish(),
+  endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).nullish(),
 });
 
 export async function updateProgramSettings(db: SupabaseClient, user: SessionUser, id: string, raw: z.input<typeof Settings>) {
@@ -98,8 +102,13 @@ export async function updateProgramSettings(db: SupabaseClient, user: SessionUse
   if (v.slackChannelId !== undefined) patch.slack_channel_id = v.slackChannelId || null;
   if (v.notify !== undefined) patch.notify = v.notify;
   if (v.alwaysPositive !== undefined) patch.always_positive = v.alwaysPositive;
+  if (v.targets !== undefined) patch.targets = Object.fromEntries(Object.entries(v.targets).filter(([, n]) => typeof n === "number" && n > 0));
+  if (v.startsOn !== undefined) patch.starts_on = v.startsOn || null;
+  if (v.endsOn !== undefined) patch.ends_on = v.endsOn || null;
+  if (patch.starts_on && patch.ends_on && String(patch.ends_on) <= String(patch.starts_on)) throw new ActionError("The end date has to be after the start date");
   if (!Object.keys(patch).length) return {};
   const { error } = await db.from("programs").update(patch).eq("id", id);
+  if (error && /starts_on|ends_on/.test(error.message)) throw new ActionError("Run the latest database update (10-program-sources.sql) first, then save again");
   if (error) throw new ActionError(error.code === "23505" ? "A program with that name already exists" : error.message);
   await logActivity(db, { entityType: "program", entityId: id, action: "settings_updated", actorId: user.id, before: { name: before.name }, after: patch });
   return {};

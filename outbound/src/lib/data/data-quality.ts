@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** What each sync issue means and how to fix it in the sheet, in plain words. */
 export const DQ_TYPES: Record<string, { label: string; fix: string }> = {
+  account_in_other_program: { label: "Company is also in another program", fix: "Another program already has this company. Decide which program should work it, then archive or exclude the other row so nobody is contacted twice." },
+  person_in_other_program: { label: "Person is also in another program", fix: "This person is on another program's list. Exclude them from one sheet so they do not get two sequences." },
   unlinked_contact: { label: "Contact not linked to an account", fix: "The company name or email domain does not match an account in Master. Type the right ACC-number in the contact's Account ID column, or add the account to Master." },
   email_domain_mismatch: { label: "Email domain differs from the account", fix: "The email is at another company's domain. If the person really belongs to this account, type the ACC-number in Account ID to confirm." },
   possible_duplicate_contact: { label: "Possible duplicate contact", fix: "Same name at the same account. Delete the extra row, or type KEEP in Contact ID if it is a different person." },

@@ -580,6 +580,9 @@ Emergent expects to build V1 in 1 to 2 days, so the in-app Claude call ships fro
 - [x] Programs: a motion with its own status. Active, Muted (Slack quiet) or Paused (nothing sends, nothing is due, no launches, queued emails come back out; replies still detected). Resume re-plans from a chosen date.
 - [x] Slack gate: every post checks the program and the message type. A muted or paused program's alerts are held and recorded; a positive reply still reaches the account owner and the program owner directly. Optional channel per program.
 - [x] Re-plan dates (account, person or program): preview first, never moves done steps, replied people or do-not-contact, never pulls a campaign earlier unless asked, respects working days and sending limits, flags date-bound wording, asks twice for a whole program or more than 200 steps, undo for 24 hours. Also from the chat assistant, as an approval card.
+- [x] Program dashboard (Programs in the top menu): goals with an even-pace line to each target (accounts launched, penetration, replies, meetings), penetration funnel, what needs a decision, 8-week trend, cuts by tier, play level, persona, channel and owner, campaigns that need attention. A comparison page shows every program side by side.
+- [x] A program can read its own Google Sheet (same Master and Contacts layout). IDs carry a code (ACC-CPG-001, CON-CPG-0001) so sheets never collide; each sheet syncs on its own, so one broken sheet never stops the others; Data quality is kept per sheet; a company or person who appears in two programs is flagged, not blocked.
+- [x] Re-plan button on each person's row in the account cockpit.
 - [ ] Mouli's one-time sheet cleanup (M1), including Account ID and Persona columns.
 - [ ] Anthropic API key with billing set up in the Claude Console (owner: Rajiv).
 - [ ] Which skill runs campaigns (bdr-sequence, flo-outbound-sales, or a combined one) and who owns edits to it.
