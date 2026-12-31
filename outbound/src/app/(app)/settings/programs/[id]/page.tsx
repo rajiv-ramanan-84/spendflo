@@ -36,6 +36,8 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
   const source = await getProgramSource(db, id);
   const pool = await getProgramPool(db, id);
   const pb = await listPlaybooks(db, id);
+  const modeRow = await db.from("programs").select("playbook_mode").eq("id", id).maybeSingle();
+  const pbMode = modeRow.data?.playbook_mode === "own" ? "own" : "standard";
   const { data: liveElsewhere } = pb.ready ? await db.from("program_playbooks").select("program_id").eq("status", "approved") : { data: [] as Array<{ program_id: string }> };
   const withLive = new Set((liveElsewhere ?? []).map((r) => r.program_id as string));
   const { data: allProgs } = await db.from("programs").select("id, name").is("deleted_at", null).order("name");
@@ -74,8 +76,8 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
 
       <Card className="p-5 md:p-6">
         <h2 className="text-[15px] font-semibold">Playbook</h2>
-        <p className="mb-4 mt-0.5 text-sm text-ink-500">This program&apos;s own brief for Claude: who you sell to here, the angle, proof and tone. It adds to the team skill and never overrides the format, fact or sending rules. A manager other than the author approves it before it is used.</p>
-        <ProgramPlaybook id={id} ready={pb.ready} canManage={manage} me={{ id: user.id ?? "", role: user.role }}
+        <p className="mb-4 mt-0.5 text-sm text-ink-500">This program&apos;s own brief for Claude: who you sell to here, the angle, proof and tone. On the Coupa playbook it adds to the three plays. On its own playbook it replaces them. Either way it never overrides the format, fact or sending rules, and a manager other than the author approves it before it is used.</p>
+        <ProgramPlaybook id={id} mode={pbMode} ready={pb.ready} canManage={manage} me={{ id: user.id ?? "", role: user.role }}
           others={(allProgs ?? []).filter((x) => x.id !== id && withLive.has(x.id as string)).map((x) => ({ id: x.id as string, name: x.name as string }))}
           versions={pb.versions.map((v) => ({ id: v.id, versionNo: v.version_no, title: v.title, body: v.body, status: v.status, source: v.source, sourceName: v.source_name, createdBy: v.created_by, submittedBy: v.submitted_by, submittedByName: v.submitted_by ? nameOf.get(v.submitted_by) ?? null : null, decidedByName: v.decided_by ? nameOf.get(v.decided_by) ?? null : null, decidedAt: v.decided_at, decisionNote: v.decision_note, selfApproved: v.self_approved, updatedAt: v.updated_at }))} />
       </Card>

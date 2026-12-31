@@ -2,14 +2,17 @@ import { APP_NOTES, OUTBOUND_BRIEF } from "./prompt-extras.generated";
 import { kitFor, PLAYBOOK_INTRO } from "@/lib/playbook/kit";
 import { FOUNDER_STYLE } from "@/lib/playbook/founder";
 import { PLAY_CODES, type PlayCode } from "@/lib/playbook/catalog";
+import { OWN_PLAYBOOK_NOTE } from "@/lib/programs/playbook-mode";
 
 /**
  * What Claude reads before every request. The team's skill comes first and is
  * theirs to edit; the app's notes and the outbound brief follow, so an edit
  * to the skill can never drop them. Stable text, so it caches.
  */
-export function campaignSystem(skillText: string, play?: PlayCode | "all" | null, style: "standard" | "founder" = "standard", programPlaybook?: string | null): string {
+export function campaignSystem(skillText: string, play?: PlayCode | "all" | null, style: "standard" | "founder" = "standard", programPlaybook?: string | null, ownPlaybook = false): string {
   const base = `${skillText.trim()}\n\n${APP_NOTES}\n\n${OUTBOUND_BRIEF}\n${style === "founder" ? `\n${FOUNDER_STYLE}\n` : ""}`;
+  // A program on its own playbook gets no Coupa plays at all, only its own approved brief.
+  if (ownPlaybook) return `${base}\n${OWN_PLAYBOOK_NOTE}\n${programPlaybook?.trim() ? `\n${programPlaybook.trim()}\n` : ""}`;
   const program = programPlaybook?.trim() ? `\n\n${programPlaybook.trim()}\n` : "";
   if (!play) return `${base}${program}`;
   // No play matched yet (a Nurture draft with no signals): give Claude all three so it can choose and say why.

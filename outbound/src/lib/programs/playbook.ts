@@ -6,6 +6,7 @@ import { ActionError } from "@/lib/campaigns/actions";
 import { logActivity } from "@/lib/activity/log";
 import { postPlaybookSubmitted } from "@/lib/slack/posts";
 import { canDo, checkBody, playbookSection, type PlaybookStatus } from "./playbook-rules";
+import { asMode, canDraft, type PlaybookMode } from "./playbook-mode";
 
 const COLS = "id, program_id, version_no, title, body, source, source_name, cloned_from, status, created_by, submitted_by, submitted_at, decided_by, decided_at, decision_note, self_approved, created_at, updated_at";
 
@@ -37,21 +38,47 @@ async function programName(db: SupabaseClient, id: string): Promise<string> {
 }
 
 /**
- * The approved playbook for the program an account is in, as the section Claude reads. Null when there is none, the
- * account has no program, or the table is not there yet, so drafting simply carries on as before.
+ * What Claude should read for an account's program: the mode, and the approved playbook as a section when there is one.
+ * Tolerates the new tables or column not being there yet (everything then behaves as the original Coupa playbook).
  */
-export async function playbookSectionForAccount(db: SupabaseClient, accountId: string): Promise<string | null> {
+export async function playbookContextForAccount(db: SupabaseClient, accountId: string): Promise<{ mode: PlaybookMode; section: string | null; programName: string | null }> {
+  const none = { mode: "standard" as PlaybookMode, section: null, programName: null };
   try {
     const { data: a } = await db.from("accounts").select("program_id").eq("id", accountId).maybeSingle();
-    if (!a?.program_id) return null;
-    const [{ data: pb }, { data: p }] = await Promise.all([
-      db.from("program_playbooks").select("version_no, title, body").eq("program_id", a.program_id).eq("status", "approved").maybeSingle(),
-      db.from("programs").select("name").eq("id", a.program_id).maybeSingle(),
-    ]);
-    if (!pb || !p) return null;
-    return playbookSection({ programName: p.name as string, versionNo: pb.version_no as number, title: pb.title as string, body: pb.body as string });
+    if (!a?.program_id) return none;
+    let p: { name: string; playbook_mode?: string | null } | null = null;
+    const withMode = await db.from("programs").select("name, playbook_mode").eq("id", a.program_id).maybeSingle();
+    if (withMode.error) p = (await db.from("programs").select("name").eq("id", a.program_id).maybeSingle()).data as { name: string } | null;
+    else p = withMode.data as { name: string; playbook_mode: string | null } | null;
+    if (!p) return none;
+    const { data: pb } = await db.from("program_playbooks").select("version_no, title, body").eq("program_id", a.program_id).eq("status", "approved").maybeSingle();
+    return { mode: asMode(p.playbook_mode), programName: p.name, section: pb ? playbookSection({ programName: p.name, versionNo: pb.version_no as number, title: pb.title as string, body: pb.body as string }) : null };
   } catch {
-    return null;
+    return none;
+  }
+}
+
+/** The section only, for callers that do not care about the mode. */
+export async function playbookSectionForAccount(db: SupabaseClient, accountId: string): Promise<string | null> {
+  return (await playbookContextForAccount(db, accountId)).section;
+}
+
+/** Can this account be drafted for? A program on its own playbook needs an approved one first. */
+export async function draftingAllowed(db: SupabaseClient, accountId: string) {
+  const c = await playbookContextForAccount(db, accountId);
+  return { ...c, verdict: canDraft(c.mode, !!c.section, c.programName ?? "This program") };
+}
+
+/** Programs that cannot draft yet: on their own playbook with none approved. */
+export async function undraftableProgramIds(db: SupabaseClient): Promise<Set<string>> {
+  try {
+    const { data: own, error } = await db.from("programs").select("id").eq("playbook_mode", "own").is("deleted_at", null);
+    if (error || !own?.length) return new Set();
+    const { data: live } = await db.from("program_playbooks").select("program_id").eq("status", "approved").in("program_id", own.map((r) => r.id as string));
+    const ok = new Set((live ?? []).map((r) => r.program_id as string));
+    return new Set(own.map((r) => r.id as string).filter((id) => !ok.has(id)));
+  } catch {
+    return new Set();
   }
 }
 

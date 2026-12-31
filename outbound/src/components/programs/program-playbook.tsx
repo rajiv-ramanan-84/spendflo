@@ -11,7 +11,7 @@ export type PbVersion = {
   id: string; versionNo: number; title: string; body: string; status: PlaybookStatus; source: string; sourceName: string | null;
   createdBy: string | null; submittedBy: string | null; submittedByName: string | null; decidedByName: string | null; decidedAt: string | null; decisionNote: string | null; selfApproved: boolean; updatedAt: string;
 };
-type Props = { id: string; ready: boolean; canManage: boolean; me: { id: string; role: string }; versions: PbVersion[]; others: Array<{ id: string; name: string }> };
+type Props = { id: string; mode: "standard" | "own"; ready: boolean; canManage: boolean; me: { id: string; role: string }; versions: PbVersion[]; others: Array<{ id: string; name: string }> };
 
 const input = "w-full rounded-xl border border-line bg-white px-3 py-2 text-sm";
 const btn = "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium disabled:opacity-50";
@@ -72,11 +72,27 @@ export function ProgramPlaybook(p: Props) {
     if (d) toast({ submit: "Sent for approval.", withdraw: "Pulled back to draft.", approve: d.selfApproved ? "Live. You approved your own version, and that is logged." : "Live.", reject: "Sent back with your note." }[action]);
   }
 
+  async function setMode(mode: "standard" | "own") {
+    const msg = mode === "own"
+      ? "Draft this program from its own playbook only? The Coupa plays stop applying to its accounts, and it cannot draft until a playbook is approved."
+      : "Go back to the Coupa playbook? The program's own playbook stays saved but stops guiding drafts.";
+    if (!confirm(msg)) return;
+    const d = await call("mode", { action: "mode", mode });
+    if (d) toast(mode === "own" ? "This program now drafts from its own playbook." : "This program now uses the Coupa playbook.");
+  }
+
   if (!p.ready) return <p className="text-sm text-amber-800">Run the latest database update (go-live file 12) to turn this on.</p>;
   const over = body.length > PLAYBOOK_MAX;
 
   return (
     <div className="grid gap-4">
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${p.mode === "own" && !live ? "border-amber-200 bg-amber-50" : "border-line bg-white"}`}>
+        <p>
+          <span className="font-medium">{p.mode === "own" ? "Drafts from its own playbook" : "Drafts from the Coupa playbook"}</span>
+          <span className="block text-xs text-ink-500">{p.mode === "own" ? (live ? "The three Coupa plays do not apply here." : "Nothing can be drafted for this program until a playbook below is approved.") : "Redlining, renewals and guided buying, with their signal rules. Anything below adds to it."}</span>
+        </p>
+        {p.canManage ? <button className={`${btn} border border-line bg-white`} disabled={!!busy} onClick={() => void setMode(p.mode === "own" ? "standard" : "own")}>{p.mode === "own" ? "Use the Coupa playbook instead" : "Give it its own playbook"}</button> : null}
+      </div>
       {live ? (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
           <p className="flex flex-wrap items-center gap-2 font-medium"><CheckCircle2 size={16} className="text-emerald-600" /> Live: {live.title} <span className="text-ink-500">v{live.versionNo}</span></p>
