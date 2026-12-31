@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { SessionUser } from "@/lib/auth/session";
 import { ActionError } from "@/lib/campaigns/actions";
 import { logActivity } from "@/lib/activity/log";
+import { ruleFrom, type PoolRule } from "./pool";
 import { effectiveStatus, snoozeUntil, type ProgramStatus, type SnoozePreset } from "./status";
 
 export type Program = {
@@ -189,3 +190,65 @@ export async function assignAccounts(db: SupabaseClient, user: SessionUser, prog
 }
 
 export type { ProgramStatus };
+
+// ---------------------------------------------------------------------------------------------------
+// Inbox pool: which connected mailboxes a program may send from
+// ---------------------------------------------------------------------------------------------------
+
+
+/** The pool rule for programs, or null each. Tolerates the tables not being there yet (nothing is restricted then). */
+export async function poolRules(db: SupabaseClient, programIds: string[]): Promise<Map<string, PoolRule | null>> {
+  const out = new Map<string, PoolRule | null>();
+  const ids = [...new Set(programIds.filter(Boolean))];
+  if (!ids.length) return out;
+  const [{ data: progs, error: e1 }, { data: rows, error: e2 }] = await Promise.all([
+    db.from("programs").select("id, name, allow_own_inbox").in("id", ids),
+    db.from("program_mailboxes").select("program_id, mailbox_id").in("program_id", ids),
+  ]);
+  if (e1 || e2) { for (const id of ids) out.set(id, null); return out; }
+  const by = new Map<string, string[]>();
+  for (const r of rows ?? []) by.set(r.program_id as string, [...(by.get(r.program_id as string) ?? []), r.mailbox_id as string]);
+  for (const p of progs ?? []) out.set(p.id as string, ruleFrom({ name: p.name as string, allow_own_inbox: p.allow_own_inbox as boolean | null }, by.get(p.id as string) ?? []));
+  return out;
+}
+
+export async function poolRuleOfAccount(db: SupabaseClient, accountId: string): Promise<PoolRule | null> {
+  const { data: a } = await db.from("accounts").select("program_id").eq("id", accountId).maybeSingle();
+  if (!a?.program_id) return null;
+  return (await poolRules(db, [a.program_id as string])).get(a.program_id as string) ?? null;
+}
+
+export const PoolInput = z.object({ mailboxIds: z.array(z.string().uuid()).max(50), allowOwnInbox: z.boolean() });
+
+export async function getProgramPool(db: SupabaseClient, programId: string) {
+  const { data: rows, error } = await db.from("program_mailboxes").select("mailbox_id").eq("program_id", programId);
+  const { data: p } = await db.from("programs").select("allow_own_inbox").eq("id", programId).maybeSingle();
+  return { ready: !error, mailboxIds: (rows ?? []).map((r) => r.mailbox_id as string), allowOwnInbox: p?.allow_own_inbox !== false };
+}
+
+export async function saveProgramPool(db: SupabaseClient, user: SessionUser, programId: string, input: z.infer<typeof PoolInput>) {
+  needManager(user);
+  const program = await getProgram(db, programId);
+  const ids = [...new Set(input.mailboxIds)];
+  if (ids.length) {
+    const { data: found } = await db.from("mailboxes").select("id").in("id", ids);
+    if ((found ?? []).length !== ids.length) throw new ActionError("One of those mailboxes no longer exists. Refresh and try again.");
+  }
+  if (ids.length && !input.allowOwnInbox) {
+    // A pool nobody can send from would stall the program quietly, so say so before saving.
+    const { data: ok } = await db.from("mailboxes").select("id").in("id", ids).eq("google_token_status", "ok").is("paused_at", null);
+    if (!(ok ?? []).length) throw new ActionError("None of those mailboxes can send right now (disconnected or paused), and own inboxes are switched off. Nothing would be able to send.");
+  }
+  const before = await getProgramPool(db, programId);
+  if (!before.ready) throw new ActionError("Run the latest database update (go-live file 11) first, then try again.", 409);
+  const { error: d } = await db.from("program_mailboxes").delete().eq("program_id", programId);
+  if (d) throw new ActionError(d.message, 500);
+  if (ids.length) {
+    const { error: i } = await db.from("program_mailboxes").insert(ids.map((mailbox_id) => ({ program_id: programId, mailbox_id, added_by: user.id })));
+    if (i) throw new ActionError(i.message, 500);
+  }
+  const { error: u } = await db.from("programs").update({ allow_own_inbox: input.allowOwnInbox }).eq("id", programId);
+  if (u) throw new ActionError(u.message, 500);
+  await logActivity(db, { entityType: "program", entityId: programId, action: "inbox_pool_updated", actorId: user.id, before: { mailboxIds: before.mailboxIds, allowOwnInbox: before.allowOwnInbox }, after: { mailboxIds: ids, allowOwnInbox: input.allowOwnInbox, program: program.name } });
+  return { saved: true, restricted: ids.length > 0 };
+}

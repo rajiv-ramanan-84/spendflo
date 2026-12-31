@@ -5,6 +5,8 @@ import type { SessionUser } from "@/lib/auth/session";
 import { logActivity } from "@/lib/activity/log";
 import { inboxesForUser, type Inbox } from "./usage";
 import { sendState, type SendState, type SendingConfig } from "./rules";
+import { allowedInbox, noInboxMessage, notInPoolMessage, restrictInboxes } from "@/lib/programs/pool";
+import { poolRuleOfAccount } from "@/lib/programs/service";
 
 /**
  * The checks every email goes through before a draft is created. One place, so the Tasks panel,
@@ -105,6 +107,18 @@ export function verdictFrom(a: {
   };
 }
 
+/** The pool rule of the program the step's account belongs to, or null (no program, no pool, or the tables are not there yet). */
+export async function poolRuleForStep(db: SupabaseClient, stepId: string) {
+  try {
+    const { data: st } = await db.from("steps").select("campaign_id").eq("id", stepId).maybeSingle();
+    if (!st?.campaign_id) return null;
+    const { data: c } = await db.from("campaigns").select("account_id").eq("id", st.campaign_id).maybeSingle();
+    return c?.account_id ? await poolRuleOfAccount(db, c.account_id as string) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Looks at one email about to go out and says whether it can, with a warning, or not. Changes nothing. */
 export async function evaluateSend(
   db: SupabaseClient,
@@ -112,7 +126,15 @@ export async function evaluateSend(
   step: StepFacts,
   opts: { mailboxId?: string | null; lastSentFrom?: string | null },
 ): Promise<Verdict> {
-  const { inboxes, cfg } = await inboxesForUser(db, step.assigneeId);
+  const { inboxes: all, cfg } = await inboxesForUser(db, step.assigneeId);
+  // A program can limit which inboxes its accounts send from. No pool set up means no limit.
+  const rule = await poolRuleForStep(db, step.id);
+  const inboxes = restrictInboxes(all, rule);
+  if (rule && !inboxes.length) throw new ActionError(noInboxMessage(rule), 409, { code: "pool" });
+  if (rule && opts.mailboxId) {
+    const chosen = all.find((i) => i.mailboxId === opts.mailboxId);
+    if (chosen && !allowedInbox(rule, chosen)) throw new ActionError(notInPoolMessage(rule), 409, { code: "pool" });
+  }
   const firstTouch = await isFirstTouch(db, step);
   const coreOf = (e: string) => inboxes.some((i) => i.email.toLowerCase() === e.toLowerCase() && i.core);
   const coreHit = firstTouch && cfg.protectCore !== "off" && inboxes.some((i) => i.core) ? await outreachInboxExists(db, coreOf) : false;

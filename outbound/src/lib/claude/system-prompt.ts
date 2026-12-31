@@ -8,12 +8,13 @@ import { PLAY_CODES, type PlayCode } from "@/lib/playbook/catalog";
  * theirs to edit; the app's notes and the outbound brief follow, so an edit
  * to the skill can never drop them. Stable text, so it caches.
  */
-export function campaignSystem(skillText: string, play?: PlayCode | "all" | null, style: "standard" | "founder" = "standard"): string {
+export function campaignSystem(skillText: string, play?: PlayCode | "all" | null, style: "standard" | "founder" = "standard", programPlaybook?: string | null): string {
   const base = `${skillText.trim()}\n\n${APP_NOTES}\n\n${OUTBOUND_BRIEF}\n${style === "founder" ? `\n${FOUNDER_STYLE}\n` : ""}`;
-  if (!play) return base;
+  const program = programPlaybook?.trim() ? `\n\n${programPlaybook.trim()}\n` : "";
+  if (!play) return `${base}${program}`;
   // No play matched yet (a Nurture draft with no signals): give Claude all three so it can choose and say why.
   const kits = play === "all" ? PLAY_CODES.map((c) => kitFor(c, style)).join("\n\n---\n\n") : kitFor(play, style);
-  return `${base}\n${PLAYBOOK_INTRO}\n\n${kits}\n`;
+  return `${base}\n${PLAYBOOK_INTRO}\n\n${kits}\n${program}`;
 }
 
 /**

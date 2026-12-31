@@ -8,6 +8,7 @@ import { lastSheetSync } from "@/lib/data/data-quality";
 import { AgentDrawer } from "@/components/agent/drawer";
 import { loadAgentConfig } from "@/lib/agent/store";
 import { PRICES } from "@/lib/claude/pricing";
+import { CircleHelp } from "lucide-react";
 
 function ago(iso: string) {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -38,6 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <Link href="/settings/data/sync" className={`hidden text-xs lg:inline ${sync && !sync.ok ? "text-rose-600" : "text-ink-400"} hover:text-ink-700`}>
               {sync ? (sync.ok ? `Sheet synced ${ago(sync.at)}` : `Sheet sync failed ${ago(sync.at)}`) : "Sheet not synced yet"}
             </Link>
+            <Link href="/guide" className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-500 hover:text-ink-900" aria-label="Open the guide"><CircleHelp size={17} /><span className="hidden sm:inline">Guide</span></Link>
             <UserMenu user={user} />
           </div>
         </div>

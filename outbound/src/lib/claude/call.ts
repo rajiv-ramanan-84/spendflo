@@ -48,11 +48,11 @@ const MAX_TOKENS: Record<CallKind, number> = {
 };
 
 /** The request body for one call, shared by live calls and the overnight batch. */
-export function requestParams(kind: CallKind, model: string, skillText: string, payload: unknown, format: ReturnType<typeof zodOutputFormat>, play?: PlayCode | "all" | null) {
+export function requestParams(kind: CallKind, model: string, skillText: string, payload: unknown, format: ReturnType<typeof zodOutputFormat>, play?: PlayCode | "all" | null, programPlaybook?: string | null) {
   return {
     model,
     max_tokens: MAX_TOKENS[kind],
-    system: [{ type: "text" as const, text: kind === "classify_reply" ? classifySystem(skillText) : kind === "rewrite" ? REWRITE_SYSTEM : campaignSystem(skillText, play, (payload as { outreach_style?: string } | null)?.outreach_style === "founder" ? "founder" : "standard"), cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }],
+    system: [{ type: "text" as const, text: kind === "classify_reply" ? classifySystem(skillText) : kind === "rewrite" ? REWRITE_SYSTEM : campaignSystem(skillText, play, (payload as { outreach_style?: string } | null)?.outreach_style === "founder" ? "founder" : "standard", programPlaybook), cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }],
     output_config: { effort: EFFORT[kind], format },
     messages: [{ role: "user" as const, content: `${USER_PREAMBLE}\n\n${JSON.stringify(payload)}` }],
   };
@@ -65,6 +65,8 @@ export async function callClaude<S extends z.ZodType>(opts: {
   payload: unknown;
   schema: S;
   play?: PlayCode | "all" | null;
+  /** The approved playbook for the account's program, already formatted. */
+  programPlaybook?: string | null;
 }): Promise<ClaudeCallResult<z.infer<S>>> {
   const { kind, skillText, payload, schema } = opts;
   const model = kind === "classify_reply" ? CLASSIFY_MODEL : opts.model;
@@ -77,7 +79,7 @@ export async function callClaude<S extends z.ZodType>(opts: {
       // Streaming keeps long campaign generations clear of HTTP timeouts.
       // Sonnet and Opus fall back to another model if a safety check declines;
       // Haiku has no server-side fallback, so it goes without.
-      const params = requestParams(kind, model, skillText, payload, format, opts.play);
+      const params = requestParams(kind, model, skillText, payload, format, opts.play, opts.programPlaybook);
       const stream = model.startsWith("claude-haiku")
         ? anthropic().beta.messages.stream(params)
         : anthropic().beta.messages.stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });

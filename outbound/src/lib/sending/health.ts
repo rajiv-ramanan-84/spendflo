@@ -2,6 +2,7 @@ import "server-only";
 import { promises as dns } from "node:dns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logActivity } from "@/lib/activity/log";
+import { postInboxPaused } from "@/lib/slack/posts";
 import { loadSendingConfig } from "./config";
 import { checkDomainDns, coreDomainSet, domainOf, shouldPauseForBounces, type Resolver } from "./rules";
 
@@ -52,6 +53,7 @@ export async function evaluateMailboxHealth(db: SupabaseClient, now: Date = new 
     await db.from("mailboxes").update({ paused_at: now.toISOString(), paused_reason: reason }).eq("id", m.id);
     await logActivity(db, { entityType: "mailbox", entityId: m.id as string, action: "auto_paused", actorId: null, after: { reason } });
     paused.push({ email, rate: verdict.rate, sent: contactIds.length, bounced: bounced ?? 0 });
+    await postInboxPaused(db, { mailboxId: m.id as string, email, reason });
   }
   return { paused };
 }

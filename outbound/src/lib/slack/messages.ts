@@ -107,3 +107,41 @@ export function replyAlert(a: ReplyAlert, appUrl: string): SlackMessage {
 export function alertWorthy(classification: string | null): boolean {
   return classification !== "auto_reply";
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Sending alerts: an inbox that stopped, an inbox that is full, a bulk send that finished.
+// ---------------------------------------------------------------------------------------------------
+
+export function inboxPausedMessage(i: { email: string; reason: string | null; operators: Person[] }, appUrl: string): SlackMessage {
+  const who = i.operators.length ? ` ${i.operators.map(mention).join(" ")}` : "";
+  return {
+    text: `Inbox paused: ${i.email}`,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: `:no_entry: *${esc(i.email)} is paused.* ${i.reason ? esc(i.reason) + "." : ""} Nothing sends from it until someone resumes it.${who}` } },
+      { type: "context", elements: [{ type: "mrkdwn", text: `Clean the list, then resume it under <${appUrl}/settings/team/mailboxes|Settings, Mailboxes>.` }] },
+    ],
+  };
+}
+
+export function inboxCappedMessage(i: { email: string; sent: number; max: number; operators: Person[] }, appUrl: string): SlackMessage {
+  const who = i.operators.length ? ` ${i.operators.map(mention).join(" ")}` : "";
+  return {
+    text: `Inbox at its daily limit: ${i.email}`,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: `:hourglass_flowing_sand: *${esc(i.email)} reached today's limit* (${i.sent} of ${i.max}). What is left waits for tomorrow, or can go from another inbox.${who}` } },
+      { type: "context", elements: [{ type: "mrkdwn", text: `<${appUrl}/send-queue|Open the send queue>` }] },
+    ],
+  };
+}
+
+export function bulkFinishedMessage(i: { person: Person; sent: number; failed: number; cancelled: number }, appUrl: string): SlackMessage {
+  const parts = [`${i.sent} sent`, i.failed ? `${i.failed} failed` : null, i.cancelled ? `${i.cancelled} taken back out` : null].filter(Boolean).join(", ");
+  const tail = i.failed ? " The ones that failed are marked in the queue with the reason. Nothing is retried on its own." : "";
+  return {
+    text: `Your bulk send finished: ${parts}`,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: `${i.failed ? ":warning:" : ":white_check_mark:"} ${mention(i.person)} your bulk send finished: *${parts}*.${tail}` } },
+      { type: "context", elements: [{ type: "mrkdwn", text: `<${appUrl}/send-queue|Open the send queue>` }] },
+    ],
+  };
+}

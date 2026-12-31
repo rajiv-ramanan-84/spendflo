@@ -12,7 +12,7 @@ type Props = {
   envChannel: boolean;
   connected: boolean;
   morningTime: string;
-  enabled: { morning: boolean; reply_alert: boolean; account_note?: boolean };
+  enabled: { morning: boolean; reply_alert: boolean; account_note?: boolean; sending?: boolean; playbook?: boolean };
   users: Array<{ id: string; name: string; email: string; slackUserId: string }>;
   canEdit: boolean;
 };
@@ -69,7 +69,7 @@ export function SlackSettings(p: Props) {
         </label>
         <div className="grid gap-2 text-sm">
           <span className="font-medium">Posts</span>
-          {([["morning", "Morning plan"], ["reply_alert", "Reply alerts"], ["account_note", "Account notes (meetings, paused tracks)"]] as const).map(([k, label]) => (
+          {([["morning", "Morning plan"], ["reply_alert", "Reply alerts"], ["account_note", "Account notes (meetings, paused tracks)"], ["sending", "Sending alerts (inbox paused or full, bulk send finished)"], ["playbook", "Program playbooks waiting for approval"]] as const).map(([k, label]) => (
             <label key={k} className="inline-flex items-center gap-2">
               <input type="checkbox" className="accent-brand-500" checked={enabled[k] ?? true} disabled={!p.canEdit} onChange={(e) => setEnabled((x) => ({ ...x, [k]: e.target.checked }))} /> {label}
             </label>

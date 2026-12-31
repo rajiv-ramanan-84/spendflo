@@ -4,8 +4,10 @@
  */
 export type Row = Record<string, unknown>;
 /** Column defaults the real database applies on insert. */
-export const DEFAULTS: Record<string, Row> = { agent_actions: { status: "proposed" } };
-type Result = { data: Row[] | Row | null; error: { message: string; code?: string } | null };
+export const DEFAULTS: Record<string, Row> = { agent_actions: { status: "proposed" }, slack_posts: { user_id: null, dedupe_key: "" } };
+/** Unique keys the real database enforces. A second insert with the same key fails with 23505, as Postgres does. */
+export const UNIQUES: Record<string, string[]> = { slack_posts: ["post_type", "for_date", "user_id", "dedupe_key"] };
+type Result = { data: Row[] | Row | null; error: { message: string; code?: string } | null; count?: number };
 
 export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> = DEFAULTS) {
   let seq = 0;
@@ -21,7 +23,8 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
     private to = Infinity;
     constructor(private name: string) {}
     select() { if (this.op !== "select") this.returning = true; return this; }
-    insert(p: Row | Row[]) { this.op = "insert"; this.patch = (Array.isArray(p) ? p[0] : p); return this; }
+    private extra: Row[] = [];
+    insert(p: Row | Row[]) { this.op = "insert"; const list = Array.isArray(p) ? p : [p]; this.patch = list[0]; this.extra = list.slice(1); return this; }
     delete() { this.op = "delete"; return this; }
     update(p: Row) { this.op = "update"; this.patch = p; return this; }
     eq(c: string, v: unknown) { this.tests.push((r) => r[c] === v); return this; }
@@ -44,7 +47,8 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
       this.tests.push((r) => parts.some(([c, op, v]) => (op === "is" ? (r[c] ?? null) === null : String(r[c]) === v)));
       return this;
     }
-    order(c: string) { this.sort = c; return this; }
+    private desc = false;
+    order(c: string, o?: { ascending?: boolean }) { this.sort = c; this.desc = o?.ascending === false; return this; }
     limit(n: number) { this.max = n; return this; }
     range(a: number, b: number) { this.from = a; this.to = b; return this; }
     single() { this.one = "single"; return this; }
@@ -52,18 +56,25 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
     private run(): Result {
       const table = (t[this.name] ??= []);
       if (this.op === "insert") {
-        const row = { id: `${this.name}-${++seq}`, ...(defaults[this.name] ?? {}), ...this.patch };
+        const row: Row = { id: `${this.name}-${++seq}`, ...(defaults[this.name] ?? {}), ...this.patch };
+        const keys = UNIQUES[this.name];
+        if (keys && table.some((r) => keys.every((k) => (r[k] ?? null) === (row[k] ?? null)))) return { data: null, error: { message: "duplicate key value", code: "23505" } };
         table.push(row);
+        for (const e of this.extra) table.push({ id: `${this.name}-${++seq}`, ...(defaults[this.name] ?? {}), ...e });
         return { data: this.returning ? (this.one ? { ...row } : [{ ...row }]) : null, error: null };
       }
       let hit = table.filter((r) => this.tests.every((f) => f(r)));
-      if (this.sort) hit = [...hit].sort((a, b) => String(a[this.sort!]).localeCompare(String(b[this.sort!])));
+      if (this.sort) {
+        const key = this.sort;
+        const cmp = (a: Row, b: Row) => (typeof a[key] === "number" && typeof b[key] === "number" ? (a[key] as number) - (b[key] as number) : String(a[key]).localeCompare(String(b[key])));
+        hit = [...hit].sort((a, b) => (this.desc ? -cmp(a, b) : cmp(a, b)));
+      }
       hit = hit.slice(this.from, Math.min(this.to + 1, this.from + this.max));
       if (this.op === "delete") { for (const r of hit) table.splice(table.indexOf(r), 1); return { data: null, error: null }; }
       if (this.op === "update") for (const r of hit) Object.assign(r, this.patch);
       const out = this.op === "update" && !this.returning ? null : hit.map((r) => ({ ...r }));
       if (this.one === "single" && !out?.length) return { data: null, error: { message: "no rows" } };
-      return { data: this.one ? (out?.[0] ?? null) : out, error: null };
+      return { data: this.one ? (out?.[0] ?? null) : out, error: null, count: out?.length ?? 0 };
     }
     then<A, B>(f?: ((v: Result) => A | PromiseLike<A>) | null, r?: ((e: unknown) => B | PromiseLike<B>) | null) {
       return Promise.resolve(this.run()).then(f, r);

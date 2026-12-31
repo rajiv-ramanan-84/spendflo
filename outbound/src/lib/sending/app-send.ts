@@ -15,6 +15,9 @@ import { outreachInboxExists, verdictFrom } from "./guard";
 import { pacedTimes, queueStatus, sendable, type QueueStatus } from "./queue-plan";
 import { dayState, isCoreAddress } from "./rules";
 import { coreSet, inboxesForUser, type Inbox } from "./usage";
+import { postBulkFinished, postInboxCapped } from "@/lib/slack/posts";
+import { noInboxMessage, restrictInboxes } from "@/lib/programs/pool";
+import { poolRules } from "@/lib/programs/service";
 
 /**
  * Sending from the app: one email on a click, and a queue of the day's ready emails that goes out paced.
@@ -96,11 +99,38 @@ export async function sendStepFromApp(db: SupabaseClient, user: SessionUser, ste
       }
     }
     await logActivity(db, { entityType: "step", entityId: stepId, action: "sent_from_app", actorId: user.id, after: { from: draft.from, mailboxId: draft.mailboxId, queue: !!opts.claimed, messageId: sent.id } });
+    await tellIfFull(db, draft.assigneeId, draft.from);
     return { sent: true as const, from: draft.from, started, ...(warning ? { warning } : {}) };
   } catch (e) {
     await release();
     throw e;
   }
+}
+
+/** After a send: if that inbox has now used its whole day, tell Slack once. Never blocks or fails a send. */
+export async function tellIfFull(db: SupabaseClient, assigneeId: string, from: string) {
+  try {
+    const { inboxes } = await inboxesForUser(db, assigneeId);
+    const box = inboxes.find((i) => i.email.toLowerCase() === from.toLowerCase());
+    if (box && box.max > 0 && box.sent >= box.max) await postInboxCapped(db, { mailboxId: box.mailboxId, email: box.email, sent: box.sent, max: box.max });
+  } catch (e) {
+    console.error("cap alert failed:", e instanceof Error ? e.message : e);
+  }
+}
+
+/**
+ * A bulk send is all the emails queued in one click, which share one queued time. When none of them is waiting or being
+ * sent any more, tell the person who queued it, once, with how it went.
+ */
+export async function tellIfBatchDone(db: SupabaseClient, userId: string, queuedAt: string) {
+  const { data: rows } = await db.from("steps").select("id, status, send_state").eq("send_queued_by", userId).eq("send_queued_at", queuedAt);
+  const all = rows ?? [];
+  if (!all.length || all.some((r) => r.send_state === "queued" || r.send_state === "sending")) return { done: false };
+  const sent = all.filter((r) => r.status === "done").length;
+  const failed = all.filter((r) => r.send_state === "failed").length;
+  const cancelled = all.length - sent - failed;
+  await postBulkFinished(db, { userId, batchKey: queuedAt, sent, failed, cancelled });
+  return { done: true, sent, failed, cancelled };
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -183,7 +213,7 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
     for (let i = steps.length - 1; i >= 0; i--) if (pausedCamps.has(steps[i].campaign_id as string)) steps.splice(i, 1);
   }
   const accountIds = [...new Set(camps.map((c) => c.account_id as string))];
-  const accounts = await Promise.all(chunks(accountIds).map((c) => db.from("accounts").select("id, name, tier").in("id", c))).then((r) => r.flatMap((x) => x.data ?? []));
+  const accounts = await Promise.all(chunks(accountIds).map((c) => db.from("accounts").select("id, name, tier, program_id").in("id", c))).then((r) => r.flatMap((x) => x.data ?? []));
 
   const campOf = new Map(camps.map((c) => [c.id as string, c]));
   const trackOf = new Map(tracks.map((t) => [t.id as string, t]));
@@ -194,6 +224,7 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
   const lastFrom = new Map<string, string>();
   for (const d of doneRows) if (d.sent_from && !lastFrom.has(d.contact_id as string)) lastFrom.set(d.contact_id as string, d.sent_from as string);
 
+  const poolOf = await poolRules(db, accounts.map((a) => a.program_id as string).filter(Boolean)).catch(() => new Map());
   const inboxesBy = new Map<string, { inboxes: Inbox[]; cfg: typeof cfg }>();
   await Promise.all(assigneeIds.map(async (id) => inboxesBy.set(id, await inboxesForUser(db, id))));
   const coreEmails = await coreSet(db, cfg);
@@ -231,7 +262,25 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
     if (!ib) continue;
     const facts = { id: s.id as string, contactId: s.contact_id as string, assigneeId: s.assignee_id as string, sendFromMailboxId: (s.send_from_mailbox_id as string | null) ?? null, gmailThreadId: null };
     // Count down what is left in each inbox as rows are placed, so "fits today" is honest.
-    const adjusted = ib.inboxes.map((i) => {
+    const rule = account.program_id ? poolOf.get(account.program_id as string) ?? null : null;
+    const mine = restrictInboxes(ib.inboxes, rule);
+    if (rule && !mine.length) {
+      if (s.assignee_id !== user.id) continue; // Someone else's own Gmail is theirs to send.
+      // The program sends only from its pool and this person has none of it. Show it, blocked, with the reason.
+      const waiting = s.send_state === "queued" || s.send_state === "sending";
+      const assignee = nameOf.get(s.assignee_id as string) ?? "Teammate";
+      const ctx = tokenContext(contact, account.name as string, assignee);
+      rows.push({
+        stepId: s.id as string, accountId: account.id as string, accountName: account.name as string, tier: (account.tier as string | null) ?? null,
+        contactName: contact.full_name as string, contactTitle: (contact.title as string | null) ?? null, to: contact.email as string,
+        subject: resolveTokens((s.subject as string) ?? "", ctx), body: resolveTokens((s.body as string) ?? "", ctx), dueDate: s.due_date as string, overdue: (s.due_date as string) < day,
+        assignee, assigneeId: s.assignee_id as string, from: "No pool inbox", fromMailboxId: null, writesAs: null,
+        status: waiting ? (s.send_state as "queued" | "sending") : "blocked", reason: waiting ? null : noInboxMessage(rule), firstTouch: !contacted.has(s.contact_id as string),
+        sendAfter: (s.send_after as string | null) ?? null, error: (s.send_error as string | null) ?? null,
+      });
+      continue;
+    }
+    const adjusted = mine.map((i) => {
       const sent = i.sent + (used.get(i.email.toLowerCase()) ?? 0);
       return { ...i, sent, left: Math.max(0, i.max - sent), state: dayState(sent, i.warn, i.max) };
     });
@@ -349,14 +398,16 @@ export async function processDueSends(db: SupabaseClient, now: Date = new Date()
   // A send that died halfway is flagged for a person to look at, never retried blind (the email may have gone out).
   await db.from("steps").update({ send_state: "failed", send_error: "This one stopped part way. Check Gmail's Sent folder before sending it again." }).eq("send_state", "sending").lt("updated_at", new Date(now.getTime() - 10 * 60_000).toISOString());
 
-  const { data: due } = await db.from("steps").select("id, send_queued_by").eq("send_state", "queued").lte("send_after", now.toISOString()).order("send_after").limit(25);
+  const { data: due } = await db.from("steps").select("id, send_queued_by, send_queued_at").eq("send_state", "queued").lte("send_after", now.toISOString()).order("send_after").limit(25);
   let sent = 0;
   let failed = 0;
+  const touched = new Map<string, { userId: string; queuedAt: string }>();
   const actors = new Map<string, SessionUser | null>();
   for (const s of due ?? []) {
     if (Date.now() - started > budgetMs) break;
     const { data: claim } = await db.from("steps").update({ send_state: "sending" }).eq("id", s.id).eq("send_state", "queued").select("id");
     if (!claim?.length) continue;
+    if (s.send_queued_by && s.send_queued_at) touched.set(`${s.send_queued_by}|${s.send_queued_at}`, { userId: s.send_queued_by as string, queuedAt: s.send_queued_at as string });
     try {
       const by = s.send_queued_by as string | null;
       if (by && !actors.has(by)) {
@@ -374,5 +425,6 @@ export async function processDueSends(db: SupabaseClient, now: Date = new Date()
       await db.from("steps").update({ send_state: "failed", send_error: msg.slice(0, 300), send_after: null }).eq("id", s.id);
     }
   }
+  for (const t of touched.values()) await tellIfBatchDone(db, t.userId, t.queuedAt).catch((e) => console.error("batch alert failed:", e instanceof Error ? e.message : e));
   return { due: due?.length ?? 0, sent, failed };
 }

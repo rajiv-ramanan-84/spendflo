@@ -45,7 +45,7 @@ Commit at the end of each milestone. Each one ends with the check listed, run fo
 
 V1.1 and later items are listed in PRD section 10. Do not build them now.
 
-Added later (see PRD section 10): Home dashboard, programs with pause and mute, the Slack gate, and re-plan dates with undo (also from the chat assistant).
+Added later (see PRD section 10): Home dashboard, programs with pause and mute, the Slack gate, re-plan dates with undo (also from the chat assistant), a second sheet per program, Slack sending alerts, an inbox pool and an approved playbook per program, and the in-app Guide.
 
 ## Working rules for Claude Code
 
