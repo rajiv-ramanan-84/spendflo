@@ -7,6 +7,8 @@ import { ProgramNotify } from "@/components/programs/program-notify";
 import { ProgramGoals } from "@/components/programs/program-goals";
 import { ProgramSheet } from "@/components/programs/program-sheet";
 import { ProgramInboxes } from "@/components/programs/program-inboxes";
+import { ProgramPlaybook } from "@/components/programs/program-playbook";
+import { listPlaybooks } from "@/lib/programs/playbook";
 import { getProgramSource, suggestCode } from "@/lib/programs/source";
 import { ReplanPanel } from "@/components/replan/replan-panel";
 import { Card } from "@/components/ui/card";
@@ -33,6 +35,10 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
   ]);
   const source = await getProgramSource(db, id);
   const pool = await getProgramPool(db, id);
+  const pb = await listPlaybooks(db, id);
+  const { data: liveElsewhere } = pb.ready ? await db.from("program_playbooks").select("program_id").eq("status", "approved") : { data: [] as Array<{ program_id: string }> };
+  const withLive = new Set((liveElsewhere ?? []).map((r) => r.program_id as string));
+  const { data: allProgs } = await db.from("programs").select("id, name").is("deleted_at", null).order("name");
   const { data: mbs } = await db.from("mailboxes").select("id, email, writes_as_user_id, google_token_status, paused_at").order("email");
   const { data: personas } = (mbs ?? []).length ? await db.from("users").select("id, name").in("id", (mbs ?? []).map((m) => m.writes_as_user_id as string)) : { data: [] as Array<{ id: string; name: string }> };
   const personaOf = new Map((personas ?? []).map((u) => [u.id as string, u.name as string]));
@@ -65,6 +71,14 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
           <ProgramSheet id={id} canManage={manage} suggestedCode={suggestCode(program.name)} robotEmail={robotEmail} source={source ? { sheetId: source.sheetId, masterTab: source.masterTab, contactsTab: source.contactsTab, idCode: source.idCode, enabled: source.enabled, lastSyncedAt: source.lastSyncedAt, lastStatus: source.lastStatus, lastError: source.lastError } : null} />
         </Card>
       )}
+
+      <Card className="p-5 md:p-6">
+        <h2 className="text-[15px] font-semibold">Playbook</h2>
+        <p className="mb-4 mt-0.5 text-sm text-ink-500">This program&apos;s own brief for Claude: who you sell to here, the angle, proof and tone. It adds to the team skill and never overrides the format, fact or sending rules. A manager other than the author approves it before it is used.</p>
+        <ProgramPlaybook id={id} ready={pb.ready} canManage={manage} me={{ id: user.id ?? "", role: user.role }}
+          others={(allProgs ?? []).filter((x) => x.id !== id && withLive.has(x.id as string)).map((x) => ({ id: x.id as string, name: x.name as string }))}
+          versions={pb.versions.map((v) => ({ id: v.id, versionNo: v.version_no, title: v.title, body: v.body, status: v.status, source: v.source, sourceName: v.source_name, createdBy: v.created_by, submittedBy: v.submitted_by, submittedByName: v.submitted_by ? nameOf.get(v.submitted_by) ?? null : null, decidedByName: v.decided_by ? nameOf.get(v.decided_by) ?? null : null, decidedAt: v.decided_at, decisionNote: v.decision_note, selfApproved: v.self_approved, updatedAt: v.updated_at }))} />
+      </Card>
 
       <Card className="p-5 md:p-6">
         <h2 className="text-[15px] font-semibold">Sending inboxes</h2>

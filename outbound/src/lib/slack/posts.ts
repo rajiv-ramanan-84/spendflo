@@ -279,3 +279,30 @@ export async function postBulkFinished(db: SupabaseClient, i: { userId: string; 
     return { posted: false };
   }
 }
+
+/** A program playbook was sent for approval. Goes to the program's channel (or the team's), naming who can approve. Never throws. */
+export async function postPlaybookSubmitted(db: SupabaseClient, i: { programId: string; title: string; versionNo: number; byName: string }) {
+  try {
+    const s = await settings(db);
+    if (!slackConfigured() || !s.channel) return { posted: false };
+    const { data: p } = await db.from("programs").select("id, name, status, muted_until, notify, always_positive, slack_channel_id, owner_id").eq("id", i.programId).maybeSingle();
+    if (!p) return { posted: false };
+    const decision = decideNotice({ type: "playbook", globalOn: s.enabled.playbook !== false, program: p as never });
+    // A paused or muted program does not get pinged, but an approval is still waiting in Settings.
+    if (decision.action !== "post") return { posted: false, held: true };
+    const { data: owner } = p.owner_id ? await db.from("users").select("name, slack_user_id").eq("id", p.owner_id).maybeSingle() : { data: null };
+    const cl = await claim(db, { post_type: "playbook_submitted", for_date: todayIn(), dedupe_key: `${i.programId}:${i.versionNo}` });
+    if (!cl.fresh) return { posted: false };
+    const who = owner ? (owner.slack_user_id ? `<@${owner.slack_user_id}>` : owner.name) : "A manager";
+    const link = `${appUrl()}/settings/programs/${p.id}`;
+    const name = String(p.name).replace(/[<>&]/g, "");
+    const r = await send(db, cl.id, decision.channel ?? s.channel, { text: `Playbook waiting for approval: ${p.name}`, blocks: [
+      { type: "section", text: { type: "mrkdwn", text: `:memo: *${name}* has a new playbook (v${i.versionNo}, ${i.title.replace(/[<>&]/g, "")}) from ${i.byName.replace(/[<>&]/g, "")}. ${who}, someone other than the author needs to read and approve it before it guides any drafts.` } },
+      { type: "context", elements: [{ type: "mrkdwn", text: `<${link}|Open the program>` }] },
+    ] });
+    return { posted: r.ok };
+  } catch (e) {
+    console.error("Slack playbook note failed:", e);
+    return { posted: false };
+  }
+}

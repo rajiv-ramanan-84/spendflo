@@ -11,7 +11,7 @@ import { effectiveStatus } from "@/lib/programs/status";
  * Held messages are never lost: the caller records them in the activity log.
  */
 
-export type NoticeType = "morning" | "reply_alert" | "account_note" | "sending";
+export type NoticeType = "morning" | "reply_alert" | "account_note" | "sending" | "playbook";
 
 export type GateProgram = {
   name: string;

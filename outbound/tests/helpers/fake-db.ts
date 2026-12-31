@@ -47,7 +47,8 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
       this.tests.push((r) => parts.some(([c, op, v]) => (op === "is" ? (r[c] ?? null) === null : String(r[c]) === v)));
       return this;
     }
-    order(c: string) { this.sort = c; return this; }
+    private desc = false;
+    order(c: string, o?: { ascending?: boolean }) { this.sort = c; this.desc = o?.ascending === false; return this; }
     limit(n: number) { this.max = n; return this; }
     range(a: number, b: number) { this.from = a; this.to = b; return this; }
     single() { this.one = "single"; return this; }
@@ -63,7 +64,11 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
         return { data: this.returning ? (this.one ? { ...row } : [{ ...row }]) : null, error: null };
       }
       let hit = table.filter((r) => this.tests.every((f) => f(r)));
-      if (this.sort) hit = [...hit].sort((a, b) => String(a[this.sort!]).localeCompare(String(b[this.sort!])));
+      if (this.sort) {
+        const key = this.sort;
+        const cmp = (a: Row, b: Row) => (typeof a[key] === "number" && typeof b[key] === "number" ? (a[key] as number) - (b[key] as number) : String(a[key]).localeCompare(String(b[key])));
+        hit = [...hit].sort((a, b) => (this.desc ? -cmp(a, b) : cmp(a, b)));
+      }
       hit = hit.slice(this.from, Math.min(this.to + 1, this.from + this.max));
       if (this.op === "delete") { for (const r of hit) table.splice(table.indexOf(r), 1); return { data: null, error: null }; }
       if (this.op === "update") for (const r of hit) Object.assign(r, this.patch);

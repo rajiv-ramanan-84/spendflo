@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { callClaude } from "@/lib/claude/client";
+import { playbookSectionForAccount } from "@/lib/programs/playbook";
 import { finishStep } from "@/lib/writing/finish";
 import { firstNameOf } from "@/lib/writing/compose";
 import { loadSigners } from "@/lib/writing/rules";
@@ -48,6 +49,8 @@ type Prepared = {
   payload: ReturnType<typeof buildGeneratePayload>;
   /** The play and level the signals earned, applied before Claude is called. */
   play: PlayResult;
+  /** The program's approved playbook, when it has one. */
+  programPlaybook: string | null;
 };
 
 /** Everything up to the Claude call: checks, planning window, payload. Shared by live and overnight drafts. */
@@ -115,7 +118,7 @@ export async function prepareGenerate(
     ownerNotes: opts.ownerNotes ?? null,
     writing: writingFor(p, owner, contacts.map((c) => c.persona as string | null)),
   });
-  return { ok: true, prep: { p, account, contacts, drafts: (open ?? []).filter((c) => c.status === "draft").map((c) => c.id), owner, win, touches, model, refs, payload, play } };
+  return { ok: true, prep: { p, account, contacts, drafts: (open ?? []).filter((c) => c.status === "draft").map((c) => c.id), owner, win, touches, model, refs, payload, play, programPlaybook: await playbookSectionForAccount(db, account.id) } };
 }
 
 /** Validates Claude's plan against the calendar and caps, then saves it as a Draft. */
@@ -172,7 +175,7 @@ export async function generateCampaign(
 
   const callId = await startCall(db, opts.callId, { account_id: prep.account.id, model: prep.model, skill_version_id: prep.p.skill.id, requested_by: opts.requestedBy });
   const started = Date.now();
-  const res = await callClaude({ kind: "generate_campaign", model: prep.model, skillText: prep.p.skill.text, payload: prep.payload, schema: CampaignSchema, play: prep.play.play ?? prep.play.pointsTo ?? "all" });
+  const res = await callClaude({ kind: "generate_campaign", model: prep.model, skillText: prep.p.skill.text, payload: prep.payload, schema: CampaignSchema, play: prep.play.play ?? prep.play.pointsTo ?? "all", programPlaybook: prep.programPlaybook });
   await finishCall(db, callId, res, Date.now() - started);
   if (!res.ok) return { ok: false, error: res.message, callId, retryable: res.reason !== "refusal" };
 
