@@ -16,6 +16,8 @@ import { pacedTimes, queueStatus, sendable, type QueueStatus } from "./queue-pla
 import { dayState, isCoreAddress } from "./rules";
 import { coreSet, inboxesForUser, type Inbox } from "./usage";
 import { postBulkFinished, postInboxCapped } from "@/lib/slack/posts";
+import { noInboxMessage, restrictInboxes } from "@/lib/programs/pool";
+import { poolRules } from "@/lib/programs/service";
 
 /**
  * Sending from the app: one email on a click, and a queue of the day's ready emails that goes out paced.
@@ -211,7 +213,7 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
     for (let i = steps.length - 1; i >= 0; i--) if (pausedCamps.has(steps[i].campaign_id as string)) steps.splice(i, 1);
   }
   const accountIds = [...new Set(camps.map((c) => c.account_id as string))];
-  const accounts = await Promise.all(chunks(accountIds).map((c) => db.from("accounts").select("id, name, tier").in("id", c))).then((r) => r.flatMap((x) => x.data ?? []));
+  const accounts = await Promise.all(chunks(accountIds).map((c) => db.from("accounts").select("id, name, tier, program_id").in("id", c))).then((r) => r.flatMap((x) => x.data ?? []));
 
   const campOf = new Map(camps.map((c) => [c.id as string, c]));
   const trackOf = new Map(tracks.map((t) => [t.id as string, t]));
@@ -222,6 +224,7 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
   const lastFrom = new Map<string, string>();
   for (const d of doneRows) if (d.sent_from && !lastFrom.has(d.contact_id as string)) lastFrom.set(d.contact_id as string, d.sent_from as string);
 
+  const poolOf = await poolRules(db, accounts.map((a) => a.program_id as string).filter(Boolean)).catch(() => new Map());
   const inboxesBy = new Map<string, { inboxes: Inbox[]; cfg: typeof cfg }>();
   await Promise.all(assigneeIds.map(async (id) => inboxesBy.set(id, await inboxesForUser(db, id))));
   const coreEmails = await coreSet(db, cfg);
@@ -259,7 +262,25 @@ export async function loadSendQueue(db: SupabaseClient, user: SessionUser, scope
     if (!ib) continue;
     const facts = { id: s.id as string, contactId: s.contact_id as string, assigneeId: s.assignee_id as string, sendFromMailboxId: (s.send_from_mailbox_id as string | null) ?? null, gmailThreadId: null };
     // Count down what is left in each inbox as rows are placed, so "fits today" is honest.
-    const adjusted = ib.inboxes.map((i) => {
+    const rule = account.program_id ? poolOf.get(account.program_id as string) ?? null : null;
+    const mine = restrictInboxes(ib.inboxes, rule);
+    if (rule && !mine.length) {
+      if (s.assignee_id !== user.id) continue; // Someone else's own Gmail is theirs to send.
+      // The program sends only from its pool and this person has none of it. Show it, blocked, with the reason.
+      const waiting = s.send_state === "queued" || s.send_state === "sending";
+      const assignee = nameOf.get(s.assignee_id as string) ?? "Teammate";
+      const ctx = tokenContext(contact, account.name as string, assignee);
+      rows.push({
+        stepId: s.id as string, accountId: account.id as string, accountName: account.name as string, tier: (account.tier as string | null) ?? null,
+        contactName: contact.full_name as string, contactTitle: (contact.title as string | null) ?? null, to: contact.email as string,
+        subject: resolveTokens((s.subject as string) ?? "", ctx), body: resolveTokens((s.body as string) ?? "", ctx), dueDate: s.due_date as string, overdue: (s.due_date as string) < day,
+        assignee, assigneeId: s.assignee_id as string, from: "No pool inbox", fromMailboxId: null, writesAs: null,
+        status: waiting ? (s.send_state as "queued" | "sending") : "blocked", reason: waiting ? null : noInboxMessage(rule), firstTouch: !contacted.has(s.contact_id as string),
+        sendAfter: (s.send_after as string | null) ?? null, error: (s.send_error as string | null) ?? null,
+      });
+      continue;
+    }
+    const adjusted = mine.map((i) => {
       const sent = i.sent + (used.get(i.email.toLowerCase()) ?? 0);
       return { ...i, sent, left: Math.max(0, i.max - sent), state: dayState(sent, i.warn, i.max) };
     });

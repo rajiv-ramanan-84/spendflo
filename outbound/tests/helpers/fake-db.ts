@@ -23,7 +23,8 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
     private to = Infinity;
     constructor(private name: string) {}
     select() { if (this.op !== "select") this.returning = true; return this; }
-    insert(p: Row | Row[]) { this.op = "insert"; this.patch = (Array.isArray(p) ? p[0] : p); return this; }
+    private extra: Row[] = [];
+    insert(p: Row | Row[]) { this.op = "insert"; const list = Array.isArray(p) ? p : [p]; this.patch = list[0]; this.extra = list.slice(1); return this; }
     delete() { this.op = "delete"; return this; }
     update(p: Row) { this.op = "update"; this.patch = p; return this; }
     eq(c: string, v: unknown) { this.tests.push((r) => r[c] === v); return this; }
@@ -58,6 +59,7 @@ export function fakeDb(t: Record<string, Row[]>, defaults: Record<string, Row> =
         const keys = UNIQUES[this.name];
         if (keys && table.some((r) => keys.every((k) => (r[k] ?? null) === (row[k] ?? null)))) return { data: null, error: { message: "duplicate key value", code: "23505" } };
         table.push(row);
+        for (const e of this.extra) table.push({ id: `${this.name}-${++seq}`, ...(defaults[this.name] ?? {}), ...e });
         return { data: this.returning ? (this.one ? { ...row } : [{ ...row }]) : null, error: null };
       }
       let hit = table.filter((r) => this.tests.every((f) => f(r)));

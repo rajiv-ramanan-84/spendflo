@@ -6,12 +6,13 @@ import { ProgramControls } from "@/components/programs/program-controls";
 import { ProgramNotify } from "@/components/programs/program-notify";
 import { ProgramGoals } from "@/components/programs/program-goals";
 import { ProgramSheet } from "@/components/programs/program-sheet";
+import { ProgramInboxes } from "@/components/programs/program-inboxes";
 import { getProgramSource, suggestCode } from "@/lib/programs/source";
 import { ReplanPanel } from "@/components/replan/replan-panel";
 import { Card } from "@/components/ui/card";
 import { todayIn } from "@/lib/calendar/dates";
 import { openSettings } from "@/lib/settings/open";
-import { accountCounts, getProgram } from "@/lib/programs/service";
+import { accountCounts, getProgram, getProgramPool } from "@/lib/programs/service";
 import { LayoutDashboard } from "lucide-react";
 import { effectiveStatus, statusLabel } from "@/lib/programs/status";
 import { latestUndoable } from "@/lib/replan/service";
@@ -31,6 +32,10 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
     db.from("activity_log").select("action, actor_id, at, after").eq("entity_type", "program").eq("entity_id", id).order("id", { ascending: false }).limit(8),
   ]);
   const source = await getProgramSource(db, id);
+  const pool = await getProgramPool(db, id);
+  const { data: mbs } = await db.from("mailboxes").select("id, email, writes_as_user_id, google_token_status, paused_at").order("email");
+  const { data: personas } = (mbs ?? []).length ? await db.from("users").select("id, name").in("id", (mbs ?? []).map((m) => m.writes_as_user_id as string)) : { data: [] as Array<{ id: string; name: string }> };
+  const personaOf = new Map((personas ?? []).map((u) => [u.id as string, u.name as string]));
   const { data: win } = await db.from("programs").select("starts_on, ends_on").eq("id", id).maybeSingle();
   const robotEmail = (() => { try { return (JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON ?? "{}") as { client_email?: string }).client_email ?? null; } catch { return null; } })();
   const nameOf = new Map((people ?? []).map((u) => [u.id as string, u.name as string]));
@@ -60,6 +65,13 @@ export default async function ProgramPage({ params }: { params: Promise<{ id: st
           <ProgramSheet id={id} canManage={manage} suggestedCode={suggestCode(program.name)} robotEmail={robotEmail} source={source ? { sheetId: source.sheetId, masterTab: source.masterTab, contactsTab: source.contactsTab, idCode: source.idCode, enabled: source.enabled, lastSyncedAt: source.lastSyncedAt, lastStatus: source.lastStatus, lastError: source.lastError } : null} />
         </Card>
       )}
+
+      <Card className="p-5 md:p-6">
+        <h2 className="text-[15px] font-semibold">Sending inboxes</h2>
+        <p className="mb-4 mt-0.5 text-sm text-ink-500">Keep this program&apos;s mail on its own inboxes so one program&apos;s volume never uses up another&apos;s daily limits. Daily limits and pausing still apply to each inbox.</p>
+        <ProgramInboxes id={id} canManage={manage} ready={pool.ready} selected={pool.mailboxIds} allowOwn={pool.allowOwnInbox}
+          mailboxes={(mbs ?? []).map((m) => ({ id: m.id as string, email: m.email as string, writesAs: personaOf.get(m.writes_as_user_id as string) ?? null, connected: m.google_token_status === "ok", paused: !!m.paused_at }))} />
+      </Card>
 
       <Card className="p-5 md:p-6">
         <h2 className="text-[15px] font-semibold">Dates</h2>
