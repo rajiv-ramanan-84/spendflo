@@ -6,7 +6,7 @@ import { ActionError } from "@/lib/campaigns/actions";
 import { logActivity } from "@/lib/activity/log";
 import { ruleFrom, type PoolRule } from "./pool";
 import { checkBody } from "./playbook-rules";
-import { actOnPlaybook, createPlaybook } from "./playbook";
+import { createPlaybook } from "./playbook";
 import { effectiveStatus, snoozeUntil, type ProgramStatus, type SnoozePreset } from "./status";
 
 export type Program = {
@@ -93,11 +93,11 @@ export async function createProgram(db: SupabaseClient, user: SessionUser, input
   }
   await logActivity(db, { entityType: "program", entityId: data.id, action: "created", actorId: user.id, after: { name, playbookMode: input.playbookMode } });
   let playbookId: string | null = null;
-  let submitted = false;
+  const submitted = false;
   if (pb) {
     const made = await createPlaybook(db, user, data.id as string, { title: pb.title, body: pb.body, source: pb.source, sourceName: pb.sourceName ?? null });
     playbookId = made.version.id;
-    if (pb.submit) { await actOnPlaybook(db, user, data.id as string, playbookId, "submit"); submitted = true; }
+    // On its own playbook the plays and signals still have to be built and checked, so it waits as a draft.
   }
   return { id: data.id as string, playbookId, submitted };
 }

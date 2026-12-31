@@ -21,7 +21,6 @@ export function NewProgram() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
-  const [submit, setSubmit] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -40,12 +39,12 @@ export function NewProgram() {
 
   async function create() {
     setBusy("create"); setErr(null);
-    const playbook = mode === "own" && body.trim() ? { title: title.trim() || name.trim(), body, source: fileName ? "uploaded" : "written", sourceName: fileName, submit } : null;
+    const playbook = mode === "own" && body.trim() ? { title: title.trim() || name.trim(), body, source: fileName ? "uploaded" : "written", sourceName: fileName, submit: false } : null;
     const res = await fetch("/api/programs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, description, playbookMode: mode, playbook }) });
     const d = await res.json().catch(() => ({ ok: false, error: "No response. Try again." }));
     setBusy(null);
     if (!d.ok) return setErr(d.error);
-    toast(mode === "own" ? (d.submitted ? "Program created. The playbook is waiting for approval." : d.playbookId ? "Program created. The playbook is saved as a draft." : "Program created. Add its playbook before it can draft.") : "Program created on the Coupa playbook.");
+    toast(mode === "own" ? (d.playbookId ? "Program created. Next, set up its plays and signals." : "Program created. Add its playbook before it can draft.") : "Program created on the Coupa playbook.");
     router.push(`/settings/programs/${d.id}`);
   }
 
@@ -83,7 +82,7 @@ export function NewProgram() {
               <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Title, for example Contract manager playbook" className="rounded-xl border border-line bg-white px-3 py-2" />
               <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Who we sell to, the plays, the signals that matter, proof we can use, what we never say." className="min-h-32 rounded-xl border border-line bg-white px-3 py-2 font-mono text-[13px]" />
               <p className={`text-xs ${body.length > PLAYBOOK_MAX ? "text-rose-700" : "text-ink-400"}`}>{body.length.toLocaleString()} of {PLAYBOOK_MAX.toLocaleString()} characters. Phone numbers and personal emails are removed.</p>
-              {body.trim() ? <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand-500" checked={submit} onChange={(e) => setSubmit(e.target.checked)} /> Send it for approval now</label> : <p className="text-xs text-amber-800">Without a playbook this program cannot draft yet. You can add one from its page.</p>}
+              {body.trim() ? <p className="text-xs text-ink-500">Next, on the program page, Claude can build this program&apos;s plays, signals and outcome from it. You check them, then a manager approves.</p> : <p className="text-xs text-amber-800">Without a playbook this program cannot draft yet. You can add one from its page.</p>}
             </div>
           ) : null}
           {err ? <p role="alert" className="text-rose-700">{err}</p> : null}

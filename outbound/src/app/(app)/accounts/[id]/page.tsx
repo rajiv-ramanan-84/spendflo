@@ -28,7 +28,8 @@ import { fmtDate } from "@/lib/format";
 import { playForAccount } from "@/lib/playbook/payload";
 import { LevelChip, WhyThisPlan } from "@/components/cockpit/why-this-plan";
 import { NewSignalsBanner, type NewSignal } from "@/components/cockpit/new-signals";
-import { signalDef } from "@/lib/playbook/catalog";
+import { playbookContextForAccount } from "@/lib/programs/playbook";
+import { catalogFromConfig, COUPA_CATALOG } from "@/lib/playbook/program-catalog";
 import { FitCard, type StoredPlayFit } from "@/components/cockpit/fit-card";
 import { ReplanPanel } from "@/components/replan/replan-panel";
 import { latestUndoable } from "@/lib/replan/service";
@@ -86,8 +87,11 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
   // Vendor signals that arrived after the plan was written (or last re-planned) and that nobody has dismissed.
   const planned = [(lastVersion?.created_at as string | undefined), (campaign?.created_at as string | undefined), (a.signals_reviewed_at as string | null | undefined)].filter(Boolean).sort().pop();
   const { data: freshRows } = campaign && planned ? await db.from("account_signals").select("id, signal_id, seen_on, evidence, source_url").eq("account_id", a.id).eq("source", "vendor").eq("expired", false).gt("ingested_at", planned).order("seen_on", { ascending: false }).limit(12) : { data: [] as Array<{ id: string; signal_id: string; seen_on: string | null; evidence: string; source_url: string | null }> };
-  const newSignals: NewSignal[] = (freshRows ?? []).map((r) => ({ id: r.id, name: signalDef(r.signal_id)?.name ?? r.signal_id, seenOn: r.seen_on, evidence: r.evidence, url: r.source_url }));
-  const playResult = playForAccount(a as unknown as { signals: string | null; outreach_angle: string | null; archived: boolean | null; icp_verdict: string | null; do_not_contact: boolean | null }, today);
+  const pbCtx = await playbookContextForAccount(db, a.id as string);
+  const ownCfg = pbCtx.mode === "own" ? pbCtx.config : null;
+  const cat = ownCfg ? catalogFromConfig(ownCfg) : COUPA_CATALOG;
+  const newSignals: NewSignal[] = (freshRows ?? []).map((r) => ({ id: r.id, name: cat.signalDef(r.signal_id)?.name ?? r.signal_id, seenOn: r.seen_on, evidence: r.evidence, url: r.source_url }));
+  const playResult = playForAccount(a as unknown as { signals: string | null; outreach_angle: string | null; archived: boolean | null; icp_verdict: string | null; do_not_contact: boolean | null }, today, ownCfg ? { catalog: cat, freshDays: ownCfg.freshDays, agingDays: ownCfg.agingDays } : {});
   const firstNames = new Map(contacts.map((c) => [c.id, firstName(c.full_name)]));
   const projections = projectTriggeredTracks(tracks, firstNames, calCtx);
   const fullNames = new Map(contacts.map((c) => [c.id, c.full_name]));
@@ -197,8 +201,8 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             plan: (
               <>
                 {campaign && newSignals.length && ["draft", "active", "paused", "responded", "meeting_booked"].includes(campaign.status) ? <NewSignalsBanner accountId={a.id} campaignId={campaign.id} live={campaign.status !== "draft"} signals={newSignals} canEdit={canEdit && !a.archived} /> : null}
-                <WhyThisPlan result={playResult} draftPlay={(campaign?.play as string | null) ?? null} startBy={a.start_by as unknown as string | null} today={today} />
-                <FitCard plays={(a.fit_scores as unknown as StoredPlayFit[] | null) ?? null} best={(a.fit_best_play as string | null) ?? null} />
+                <WhyThisPlan result={playResult} catalog={cat} draftPlay={(campaign?.play as string | null) ?? null} startBy={a.start_by as unknown as string | null} today={today} />
+                {pbCtx.mode === "own" ? null : <FitCard plays={(a.fit_scores as unknown as StoredPlayFit[] | null) ?? null} best={(a.fit_best_play as string | null) ?? null} />}
                 {pending ? <DraftPending startedAt={pending.created_at as string} regenerating={campaign?.status === "draft"} /> : null}
                 {pending && campaign?.status !== "draft" ? null : !campaign || ["closed_no_response", "disqualified", "recycle"].includes(campaign.status) ? (
                   <GenerateCard accountId={a.id} canGenerate={canEdit && !a.archived} usableContacts={usable.length} lastError={lastError} level={playResult.level} pointsTo={playResult.pointsTo} />

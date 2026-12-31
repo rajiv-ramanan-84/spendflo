@@ -23,7 +23,8 @@ export function canDraft(mode: PlaybookMode, hasApproved: boolean, programName: 
 export const OWN_PLAYBOOK_NOTE = [
   "# THIS PROGRAM HAS ITS OWN PLAYBOOK",
   "",
-  "This program does not use the three Coupa plays (redlining, renewals, guided buying). Ignore any instruction above that depends on them, including matching an account to a play and setting job from a play. Set job to \"other\".",
-  "The request's play is empty and its level is only a rough timing hint. Take the angle, the buyers, the proof and the tone from the PROGRAM PLAYBOOK below, and cite only signals the request marks as counting.",
+  "This program does not use the three Coupa plays (redlining, renewals, guided buying). Ignore any instruction above that depends on them, including matching an account to a Coupa play and setting job from a Coupa play. Set job to \"other\".",
+  "The request's play, when present, is one of THIS program's plays and its signals are this program's signals. The PROGRAM CONFIGURATION and PROGRAM PLAYBOOK sections below hold the plays, who to write to, the proof you may use and what never to say. Take the angle, the buyers, the proof and the tone from them, and cite only signals the request marks as counting.",
+  "When the request has no play, the account has no live trigger: write a short, low-key sequence and flag it.",
   "The output format, the rules about facts and dates, the approved proof points and the sending rules still apply in full.",
 ].join("\n");

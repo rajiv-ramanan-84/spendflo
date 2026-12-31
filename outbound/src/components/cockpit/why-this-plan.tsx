@@ -1,7 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import type { PlayResult } from "@/lib/playbook/gate";
 import { LEVEL_LABEL } from "@/lib/playbook/gate";
-import { PLAY_NAME, PLAY_SHORT, PLAY_CODES } from "@/lib/playbook/catalog";
+import { COUPA_CATALOG, type Catalog } from "@/lib/playbook/program-catalog";
 import { fmtDate } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -31,7 +31,7 @@ function ago(days: number | null) {
  * The long reasoning Claude wrote sits behind a click on the draft; this is the
  * part a person can check in ten seconds.
  */
-export function WhyThisPlan({ result, draftPlay, startBy, today }: { result: PlayResult; draftPlay?: string | null; startBy?: string | null; today?: string }) {
+export function WhyThisPlan({ result, catalog = COUPA_CATALOG, draftPlay, startBy, today }: { result: PlayResult; catalog?: Catalog; draftPlay?: string | null; startBy?: string | null; today?: string }) {
   const code = result.play ?? result.pointsTo;
   const rows = [
     ...result.fresh.map((s) => ({ s, state: "counts" as const })),
@@ -46,7 +46,7 @@ export function WhyThisPlan({ result, draftPlay, startBy, today }: { result: Pla
       <div className="flex flex-wrap items-center gap-2">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-brand-600">Why this plan</div>
         <LevelChip level={result.level} />
-        {code ? <span className="rounded-full bg-canvas px-2.5 py-0.5 text-xs font-semibold text-ink-700 ring-1 ring-line">{PLAY_NAME[code]}</span> : null}
+        {code ? <span className="rounded-full bg-canvas px-2.5 py-0.5 text-xs font-semibold text-ink-700 ring-1 ring-line">{catalog.name(code)}</span> : null}
         {result.cooling ? <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">Cooling</span> : null}
         {result.lastSignalOn ? <span className="text-xs text-ink-400">Newest signal {fmtDate(result.lastSignalOn)}</span> : null}
       </div>
@@ -62,13 +62,13 @@ export function WhyThisPlan({ result, draftPlay, startBy, today }: { result: Pla
       </ul>
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs" aria-label="Plays considered">
         <span className="text-ink-400">Plays considered</span>
-        {PLAY_CODES.map((c) => {
+        {catalog.codes.map((c) => {
           const n = result.counts[c].distinct;
           const lead = result.play === c;
           const factOnly = n === 0 && result.facts.some((f) => f.plays.includes(c));
           return (
             <span key={c} className={cn("rounded-full px-2.5 py-1 font-medium ring-1", lead ? "bg-brand-50 text-brand-700 ring-brand-200" : n ? "bg-white text-ink-700 ring-line" : "bg-canvas text-ink-400 ring-line")}>
-              {PLAY_SHORT[c]} · {n ? `${n} signal${n === 1 ? "" : "s"}` : factOnly ? "fit fact only" : "none"}{lead ? " · leading" : ""}
+              {catalog.short(c)} · {n ? `${n} signal${n === 1 ? "" : "s"}` : factOnly ? "fit fact only" : "none"}{lead ? " · leading" : ""}
             </span>
           );
         })}

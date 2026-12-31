@@ -12,6 +12,8 @@ const ctx = vi.hoisted(() => ({ loadPlanningContext: vi.fn() }));
 vi.mock("@/lib/campaigns/context", async (orig) => ({ ...(await orig<object>()), loadPlanningContext: ctx.loadPlanningContext }));
 vi.mock("@/lib/claude/client", () => ({ callClaude: vi.fn(), requestParams: vi.fn(), anthropic: vi.fn(), costUsd: vi.fn() }));
 import { prepareGenerate } from "@/lib/campaigns/generate";
+import { GOOD } from "./helpers/own-config";
+import { saveConfig } from "@/lib/programs/playbook";
 import { canDraft, OWN_PLAYBOOK_NOTE } from "@/lib/programs/playbook-mode";
 import { actOnPlaybook, createPlaybook, draftingAllowed, undraftableProgramIds } from "@/lib/programs/playbook";
 import { createProgram, setPlaybookMode } from "@/lib/programs/service";
@@ -63,12 +65,15 @@ describe("creating a program", () => {
     expect(w.programs.find((p) => p.id === r.id)).toMatchObject({ playbook_mode: "standard" });
     expect(w.program_playbooks).toHaveLength(0);
   });
-  it("on its own playbook saves the upload and sends it for approval, but cannot draft until approved", async () => {
+  it("on its own playbook saves the upload as a draft, needs plays and signals before approval, and cannot draft until approved", async () => {
     const w = world(); const db = fakeDb(w);
     const r = await createProgram(db, ana, { name: "Legal ops", playbookMode: "own", playbook: { title: "Legal ops playbook", body: BODY, source: "uploaded", sourceName: "playbook.docx", submit: true } });
-    expect(r.submitted).toBe(true);
-    expect(w.program_playbooks[0]).toMatchObject({ program_id: r.id, status: "pending", source: "uploaded", source_name: "playbook.docx" });
+    expect(r.submitted).toBe(false);
+    expect(w.program_playbooks[0]).toMatchObject({ program_id: r.id, status: "draft", source: "uploaded", source_name: "playbook.docx" });
     w.accounts.push({ id: "a3", program_id: r.id });
+    await expect(actOnPlaybook(db, ana, r.id, r.playbookId!, "submit")).rejects.toThrow(/Not ready yet/);
+    await saveConfig(db, ana, r.id, r.playbookId!, GOOD);
+    await actOnPlaybook(db, ana, r.id, r.playbookId!, "submit");
     expect((await draftingAllowed(db, "a3")).verdict.ok).toBe(false);
     await actOnPlaybook(db, ben, r.id, r.playbookId!, "approve");
     expect((await draftingAllowed(db, "a3")).verdict.ok).toBe(true);
@@ -101,6 +106,7 @@ describe("drafting", () => {
     const w = world(); const db = fakeDb(w);
     expect(await draftingAllowed(db, "a2")).toMatchObject({ mode: "own", section: null, verdict: { ok: false } });
     const v = (await createPlaybook(db, ana, "g2", { title: "CM", body: BODY, source: "written" })).version;
+    await saveConfig(db, ana, "g2", v.id, GOOD);
     await actOnPlaybook(db, ana, "g2", v.id, "submit"); await actOnPlaybook(db, ben, "g2", v.id, "approve");
     const c = await draftingAllowed(db, "a2");
     expect(c.verdict.ok).toBe(true);

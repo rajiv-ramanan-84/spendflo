@@ -59,7 +59,7 @@ export function weekStart(iso: IsoDate): IsoDate {
 
 export function buildProgramDashboard(
   snap: Snapshot,
-  input: { accountIds: ReadonlySet<string>; targets: Targets; startsOn: IsoDate | null; endsOn: IsoDate | null; today: IsoDate; now: Date; weeks?: number },
+  input: { accountIds: ReadonlySet<string>; targets: Targets; startsOn: IsoDate | null; endsOn: IsoDate | null; today: IsoDate; now: Date; weeks?: number; winLabel?: string | null },
 ): ProgramDashboard {
   const { today, now } = input;
   // Targets count from the program's start. Without a start date, the last 90 days.
@@ -83,7 +83,7 @@ export function buildProgramDashboard(
     { key: "launched", label: "Accounts launched", unit: "count", actual: launchedIds.size, target: input.targets.launched ?? null, pace: paceOf(launchedIds.size, input.targets.launched, win, today), ids: [...launchedIds] },
     { key: "penetration", label: "Penetration", unit: "pct", actual: metrics.kpis.penetration, target: input.targets.penetration ?? null, pace: paceOf(metrics.kpis.penetration, input.targets.penetration, win, today) },
     { key: "replies", label: "Replies", unit: "count", actual: metrics.kpis.replies, target: input.targets.replies ?? null, pace: paceOf(metrics.kpis.replies, input.targets.replies, win, today) },
-    { key: "meetings", label: "Meetings booked", unit: "count", actual: metrics.kpis.meetings, target: input.targets.meetings ?? null, pace: paceOf(metrics.kpis.meetings, input.targets.meetings, win, today) },
+    { key: "meetings", label: input.winLabel?.trim() || "Meetings booked", unit: "count", actual: metrics.kpis.meetings, target: input.targets.meetings ?? null, pace: paceOf(metrics.kpis.meetings, input.targets.meetings, win, today) },
   ];
 
   const cut = (label: string, group: Array<(typeof assigned)[number]>): CutRow => ({

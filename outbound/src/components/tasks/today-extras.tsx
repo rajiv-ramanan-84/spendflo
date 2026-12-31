@@ -91,7 +91,7 @@ export function UrgentStrip({ urgent, today }: { urgent: UrgentCard[]; today: st
               <div className="min-w-0 flex-1">
                 <span className="font-medium">{u.name}</span>
                 {u.tier ? <span className="ml-2 rounded bg-white px-1.5 text-[11px] font-semibold text-ink-500">{u.tier}</span> : null}
-                <span className="ml-2 text-sm text-ink-500">{u.play ? PLAY_SHORT[u.play as PlayCode] : ""} · {u.signals} signal{u.signals === 1 ? "" : "s"}</span>
+                <span className="ml-2 text-sm text-ink-500">{u.play ? (PLAY_SHORT[u.play as PlayCode] ?? u.play) : ""} · {u.signals} signal{u.signals === 1 ? "" : "s"}</span>
               </div>
               <span className={w.late ? "text-sm font-semibold text-red-700" : "text-sm font-medium text-ink-700"}>{w.text}</span>
               <Link href={`/accounts/${u.id}`}><Button variant="secondary" className="px-3 py-1.5">Open plan</Button></Link>

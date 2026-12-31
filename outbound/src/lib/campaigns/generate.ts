@@ -10,6 +10,7 @@ import { CampaignSchema, type CampaignOutput } from "@/lib/claude/schemas";
 import { validateCampaign, type ValidatedCampaign } from "@/lib/claude/validate";
 import { logActivity } from "@/lib/activity/log";
 import { playForAccount, playPayload } from "@/lib/playbook/payload";
+import { catalogFromConfig, COUPA_CATALOG, type Catalog } from "@/lib/playbook/program-catalog";
 import type { PlayResult } from "@/lib/playbook/gate";
 import { PLAY_JOB, PLAY_SHORT, type PlayCode } from "@/lib/playbook/catalog";
 import { loadPlanningContext, loadScheduledTouches, planningWindow, teamLoadPayload, teamPayload, writingFor, styleFor, focusFor, type PlanningContext } from "./context";
@@ -53,12 +54,14 @@ type Prepared = {
   programPlaybook: string | null;
   /** The program drafts only from its own playbook. */
   ownPlaybook: boolean;
+  /** The plays and signals this account was judged against. */
+  catalog: Catalog;
 };
 
 /** Everything up to the Claude call: checks, planning window, payload. Shared by live and overnight drafts. */
 export async function prepareGenerate(
   db: SupabaseClient,
-  opts: { accountId: string; ownerNotes?: string | null; refIds?: string[]; forcePlay?: PlayCode | null },
+  opts: { accountId: string; ownerNotes?: string | null; refIds?: string[]; forcePlay?: string | null },
 ): Promise<{ ok: true; prep: Prepared } | { ok: false; error: string; retryable: false }> {
   const p = await loadPlanningContext(db);
   if (!p.skill.text) return { ok: false, error: "No campaign skill is set. Upload it in Settings > Claude.", retryable: false };
@@ -80,9 +83,12 @@ export async function prepareGenerate(
   if (!usable.length) return { ok: false, error: "No usable contacts (each needs an email or LinkedIn URL and must not be excluded).", retryable: false };
 
   // The level is decided before the window: a super hot account starts today, anything else the next working day.
-  const evaluatedAll = playForAccount(account as { signals: string | null; outreach_angle: string | null; archived: boolean | null; icp_verdict: string | null; do_not_contact: boolean | null }, p.today);
-  // On its own playbook there is no Coupa play: the level stays as a timing hint only.
-  const evaluated: PlayResult = own ? { ...evaluatedAll, play: null, pointsTo: null } : evaluatedAll;
+  // A program on its own playbook is judged against its own plays and signals. Without a saved configuration (a playbook
+  // approved before plays could be set up) there is no play: the level stays a timing hint only.
+  const cat: Catalog = own && pbc.config ? catalogFromConfig(pbc.config) : COUPA_CATALOG;
+  const cfgOpts = own && pbc.config ? { catalog: cat, freshDays: pbc.config.freshDays, agingDays: pbc.config.agingDays } : {};
+  const evaluatedAll = playForAccount(account as { signals: string | null; outreach_angle: string | null; archived: boolean | null; icp_verdict: string | null; do_not_contact: boolean | null }, p.today, cfgOpts);
+  const evaluated: PlayResult = own && !pbc.config ? { ...evaluatedAll, play: null, pointsTo: null } : evaluatedAll;
   const win = planningWindow(p, 30, { sameDay: evaluated.level === "super_hot" });
   const touches = await loadScheduledTouches(db, p.today);
   const model = account.tier === "A" ? p.settings.tier_a_model : p.settings.default_model;
@@ -90,8 +96,9 @@ export async function prepareGenerate(
   // Overnight drafts reuse the refs Claude saw when the batch was sent.
   const refs = contactRefs(opts.refIds ?? contacts.map((c) => c.id));
   // No signal points anywhere: a person picks the play, so Claude never gets all three.
-  const play: PlayResult = opts.forcePlay && !evaluated.play ? { ...evaluated, pointsTo: opts.forcePlay } : evaluated;
-  const pp = playPayload(play);
+  const forced = opts.forcePlay && (!own || cat.codes.includes(opts.forcePlay)) ? opts.forcePlay : null;
+  const play: PlayResult = forced && !evaluated.play ? { ...evaluated, pointsTo: forced } : evaluated;
+  const pp = playPayload(play, cat);
   const style = styleFor(p, owner);
   const payload = buildGeneratePayload({
     play: pp.play,
@@ -126,7 +133,7 @@ export async function prepareGenerate(
     ownerNotes: opts.ownerNotes ?? null,
     writing: writingFor(p, owner, contacts.map((c) => c.persona as string | null)),
   });
-  return { ok: true, prep: { p, account, contacts, drafts: (open ?? []).filter((c) => c.status === "draft").map((c) => c.id), owner, win, touches, model, refs, payload, play, programPlaybook: pbc.section, ownPlaybook: own } };
+  return { ok: true, prep: { p, account, contacts, drafts: (open ?? []).filter((c) => c.status === "draft").map((c) => c.id), owner, win, touches, model, refs, payload, play, programPlaybook: pbc.section, ownPlaybook: own, catalog: cat } };
 }
 
 /** Validates Claude's plan against the calendar and caps, then saves it as a Draft. */
@@ -165,7 +172,7 @@ export async function finishGenerate(db: SupabaseClient, prep: Prepared, data: C
   const readable = { ...validated, blocking: validated.blocking.map((b) => ({ ...b, text: nm(b.text) })), notes: validated.notes.map((n) => ({ ...n, text: nm(n.text) })), tracks: validated.tracks.map((t) => ({ ...t, rationale: nm(t.rationale), goal: nm(t.goal) })) };
   // Vetting the draft against the gate: say so when Claude's job disagrees with the signals, or when there is no live trigger.
   const pr = prep.play;
-  if (pr.play && data.job !== PLAY_JOB[pr.play]) readable.blocking.push({ text: `The signals point to ${PLAY_SHORT[pr.play]}, but this draft leads with ${data.job.replace("_", " ")}. Check which one you want to test.` });
+  if (pr.play && !prep.ownPlaybook && data.job !== PLAY_JOB[pr.play as PlayCode]) readable.blocking.push({ text: `The signals point to ${PLAY_SHORT[pr.play as PlayCode]}, but this draft leads with ${data.job.replace("_", " ")}. Check which one you want to test.` });
   if (pr.level === "nurture" && !prep.ownPlaybook) readable.blocking.push({ text: [...pr.aging, ...pr.stale].length ? `No signal in the last 90 days (the newest is ${[...pr.aging, ...pr.stale][0].ageDays} days old). This draft has no live trigger.` : "No dated signal on this account. This draft has no live trigger." });
   const campaignId = await saveDraft(db, { accountId: account.id, ownerId: owner.id, startDate: win.start, output, validated: readable, payload, model: meta.model, p, createdBy: meta.requestedBy, play: pr.play ?? pr.pointsTo, level: pr.level, style: (payload as { outreach_style?: string }).outreach_style ?? "standard" });
   await db.from("claude_calls").update({ campaign_id: campaignId }).eq("id", meta.callId);
@@ -175,7 +182,7 @@ export async function finishGenerate(db: SupabaseClient, prep: Prepared, data: C
 
 export async function generateCampaign(
   db: SupabaseClient,
-  opts: { accountId: string; requestedBy: string | null; ownerNotes?: string | null; callId?: string; forcePlay?: PlayCode | null },
+  opts: { accountId: string; requestedBy: string | null; ownerNotes?: string | null; callId?: string; forcePlay?: string | null },
 ): Promise<GenerateResult> {
   const ready = await prepareGenerate(db, opts);
   if (!ready.ok) return { ok: false, error: ready.error, callId: null, retryable: false };
@@ -183,7 +190,7 @@ export async function generateCampaign(
 
   const callId = await startCall(db, opts.callId, { account_id: prep.account.id, model: prep.model, skill_version_id: prep.p.skill.id, requested_by: opts.requestedBy });
   const started = Date.now();
-  const res = await callClaude({ kind: "generate_campaign", model: prep.model, skillText: prep.p.skill.text, payload: prep.payload, schema: CampaignSchema, play: prep.ownPlaybook ? null : prep.play.play ?? prep.play.pointsTo ?? "all", programPlaybook: prep.programPlaybook, ownPlaybook: prep.ownPlaybook });
+  const res = await callClaude({ kind: "generate_campaign", model: prep.model, skillText: prep.p.skill.text, payload: prep.payload, schema: CampaignSchema, play: prep.ownPlaybook ? null : ((prep.play.play ?? prep.play.pointsTo ?? "all") as PlayCode | "all"), programPlaybook: prep.programPlaybook, ownPlaybook: prep.ownPlaybook });
   await finishCall(db, callId, res, Date.now() - started);
   if (!res.ok) return { ok: false, error: res.message, callId, retryable: res.reason !== "refusal" };
 
