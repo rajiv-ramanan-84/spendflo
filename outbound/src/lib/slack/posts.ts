@@ -6,7 +6,7 @@ import { isPastPostTime, teamDayOff } from "./schedule";
 import { loadCalendarContext } from "@/lib/calendar/context";
 import { loadToday } from "@/lib/data/today";
 import { postMessage, slackConfigured } from "./client";
-import { alertWorthy, morningParent, personThread, replyAlert, type Person } from "./messages";
+import { alertWorthy, bulkFinishedMessage, inboxCappedMessage, inboxPausedMessage, morningParent, personThread, replyAlert, type Person } from "./messages";
 import { decideNotice, type NoticeType } from "./gate";
 import { programOfAccount } from "@/lib/programs/service";
 import { effectiveStatus } from "@/lib/programs/status";
@@ -201,6 +201,81 @@ export async function postAccountNote(db: SupabaseClient, accountId: string, key
     return { posted: r.ok };
   } catch (e) {
     console.error("Slack account note failed:", e);
+    return { posted: false };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Sending alerts. All three share one switch (Settings, Slack, Sending alerts) and never throw.
+// ---------------------------------------------------------------------------------------------------
+
+/** The people who run an inbox: the ones who can resume it. Their own Gmail has just one. */
+async function inboxPeople(db: SupabaseClient, mailboxId: string | null, email: string): Promise<Person[]> {
+  const ids = new Set<string>();
+  if (mailboxId) {
+    const [{ data: mb }, { data: ops }] = await Promise.all([
+      db.from("mailboxes").select("writes_as_user_id, connected_by").eq("id", mailboxId).maybeSingle(),
+      db.from("mailbox_operators").select("user_id").eq("mailbox_id", mailboxId),
+    ]);
+    for (const x of [mb?.writes_as_user_id, mb?.connected_by, ...(ops ?? []).map((o) => o.user_id)]) if (x) ids.add(x as string);
+  } else {
+    const { data: u } = await db.from("users").select("id").ilike("email", email).maybeSingle();
+    if (u?.id) ids.add(u.id as string);
+  }
+  if (!ids.size) return [];
+  const { data } = await db.from("users").select("name, slack_user_id").in("id", [...ids]).eq("active", true);
+  return (data ?? []).map((u) => ({ name: u.name as string, slackUserId: (u.slack_user_id as string | null) ?? null }));
+}
+
+/** An inbox stopped by the bounce check. Once per inbox per day. */
+export async function postInboxPaused(db: SupabaseClient, i: { mailboxId: string; email: string; reason: string | null }) {
+  try {
+    const s = await settings(db);
+    if (!slackConfigured() || !s.channel) return { posted: false };
+    if (decideNotice({ type: "sending", globalOn: s.enabled.sending !== false, program: null }).action !== "post") return { posted: false, held: true };
+    const cl = await claim(db, { post_type: "inbox_paused", for_date: todayIn(), dedupe_key: i.mailboxId });
+    if (!cl.fresh) return { posted: false };
+    const r = await send(db, cl.id, s.channel, inboxPausedMessage({ email: i.email, reason: i.reason, operators: await inboxPeople(db, i.mailboxId, i.email) }, appUrl()));
+    return { posted: r.ok };
+  } catch (e) {
+    console.error("Slack inbox alert failed:", e);
+    return { posted: false };
+  }
+}
+
+/** An inbox used up today's limit. Once per inbox per day. */
+export async function postInboxCapped(db: SupabaseClient, i: { mailboxId: string | null; email: string; sent: number; max: number }) {
+  try {
+    const s = await settings(db);
+    if (!slackConfigured() || !s.channel) return { posted: false };
+    if (decideNotice({ type: "sending", globalOn: s.enabled.sending !== false, program: null }).action !== "post") return { posted: false, held: true };
+    const cl = await claim(db, { post_type: "inbox_capped", for_date: todayIn(), dedupe_key: i.email.toLowerCase() });
+    if (!cl.fresh) return { posted: false };
+    const r = await send(db, cl.id, s.channel, inboxCappedMessage({ email: i.email, sent: i.sent, max: i.max, operators: await inboxPeople(db, i.mailboxId, i.email) }, appUrl()));
+    return { posted: r.ok };
+  } catch (e) {
+    console.error("Slack inbox cap alert failed:", e);
+    return { posted: false };
+  }
+}
+
+/** Tells the person who queued a bulk send that it is done. Direct message when they have a Slack ID, else the channel. */
+export async function postBulkFinished(db: SupabaseClient, i: { userId: string; batchKey: string; sent: number; failed: number; cancelled: number }) {
+  try {
+    const s = await settings(db);
+    if (!slackConfigured()) return { posted: false };
+    if (decideNotice({ type: "sending", globalOn: s.enabled.sending !== false, program: null }).action !== "post") return { posted: false, held: true };
+    const { data: u } = await db.from("users").select("name, slack_user_id").eq("id", i.userId).maybeSingle();
+    if (!u) return { posted: false };
+    const cl = await claim(db, { post_type: "bulk_finished", for_date: todayIn(), dedupe_key: `${i.userId}:${i.batchKey}` });
+    if (!cl.fresh) return { posted: false };
+    const msg = bulkFinishedMessage({ person: { name: u.name as string, slackUserId: (u.slack_user_id as string | null) ?? null }, sent: i.sent, failed: i.failed, cancelled: i.cancelled }, appUrl());
+    const to = (u.slack_user_id as string | null) || s.channel;
+    if (!to) { await db.from("slack_posts").delete().eq("id", cl.id); return { posted: false }; }
+    const r = await send(db, cl.id, to, msg);
+    return { posted: r.ok };
+  } catch (e) {
+    console.error("Slack bulk finished failed:", e);
     return { posted: false };
   }
 }
