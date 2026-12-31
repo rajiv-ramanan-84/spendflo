@@ -7,7 +7,8 @@ import { ActionError, canEdit } from "@/lib/campaigns/actions";
 import { normalizeLinkedIn } from "@/lib/sheet-sync/identity";
 import { quoteData } from "@/lib/claude/payload";
 import { appendRows, readTab } from "@/lib/google/sheets";
-import { runSheetSync, sheetIdFor, tabs } from "@/lib/sheet-sync/run";
+import { runSheetSync } from "@/lib/sheet-sync/run";
+import { sourceForAccount } from "@/lib/sheet-sync/sources";
 import { logActivity } from "@/lib/activity/log";
 import type { SessionUser } from "@/lib/auth/session";
 import { CONTACT_FIELDS, buildHeaderIndex } from "@/lib/sheet-sync/headers";
@@ -127,16 +128,19 @@ export async function addFoundContacts(db: SupabaseClient, user: SessionUser, d:
   const people = d.people.filter((p) => normalizeLinkedIn(p.linkedin_url)).slice(0, 8);
   if (!people.length) throw new ActionError("Pick at least one person with a LinkedIn profile");
 
-  const sheetId = await sheetIdFor(db);
-  const tab = tabs().contacts;
+  // The person goes into the sheet the account came from, which may be a program's own sheet.
+  const src = await sourceForAccount(db, a.sheet_account_id as string);
+  if (!src?.sheetId) throw new ActionError("That account's sheet is not connected, so I cannot add people to it", 409);
+  const sheetId = src.sheetId;
+  const tab = src.tabs.contacts;
   const values = await readTab(sheetId, tab);
   const header = values[0] ?? [];
   const idCol = buildHeaderIndex(header, CONTACT_FIELDS).col.sheet_contact_key;
   if (idCol === undefined) throw new ActionError("The Contacts tab has no Contact ID column");
-  const rows = contactRows(header, values.slice(1).map((r) => r[idCol] ?? ""), people, { sheetAccountId: a.sheet_account_id as string, name: a.name as string });
+  const rows = contactRows(header, values.slice(1).map((r) => r[idCol] ?? ""), people, { sheetAccountId: a.sheet_account_id as string, name: a.name as string }, src.scheme);
   const { updatedRows } = await appendRows(sheetId, tab, rows);
 
-  const sync = await runSheetSync({ triggeredBy: user.id });
+  const sync = await runSheetSync({ triggeredBy: user.id, sourceKey: src.key });
   await logActivity(db, { entityType: "account", entityId: a.id, action: "contacts_added_from_search", actorId: user.id, after: { names: people.map((p) => p.full_name), ids: rows.map((r) => r[idCol]) } });
   return { added: updatedRows, contactIds: rows.map((r) => r[idCol]), syncOk: !!sync.ok };
 }

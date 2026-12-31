@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarCheck, Building2, House, LayoutDashboard, Settings } from "lucide-react";
+import { CalendarCheck, Building2, House, Layers, LayoutDashboard, Settings } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export const NAV = [
   { href: "/home", label: "Home", icon: House },
   { href: "/today", label: "Tasks", icon: CalendarCheck },
   { href: "/accounts", label: "Accounts", icon: Building2 },
+  { href: "/programs", label: "Programs", icon: Layers },
   { href: "/team", label: "Team", icon: LayoutDashboard },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
@@ -41,7 +42,7 @@ export function TopNav() {
 export function BottomNav() {
   const pathname = usePathname();
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+    <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-line bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
       {NAV.map(({ href, label, icon: Icon }) => {
         const active = pathname.startsWith(href);
         return (

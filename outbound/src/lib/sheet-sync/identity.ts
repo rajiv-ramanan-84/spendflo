@@ -17,6 +17,18 @@
 
 export const ACCOUNT_ID_RE = /^ACC-\d{3,}$/;
 export const CONTACT_ID_RE = /^CON-\d{4,}$/;
+
+/**
+ * How IDs look in one sheet. The original sheet uses ACC-001 and CON-0001. A program's own sheet adds a short code,
+ * ACC-CPG-001 and CON-CPG-0001, so the two never collide in the database and a sheet never claims the other's rows.
+ */
+export type IdScheme = { code: string | null; accountPrefix: string; contactPrefix: string; accountRe: RegExp; contactRe: RegExp };
+export function idScheme(code: string | null = null): IdScheme {
+  if (!code) return { code: null, accountPrefix: "ACC", contactPrefix: "CON", accountRe: ACCOUNT_ID_RE, contactRe: CONTACT_ID_RE };
+  if (!/^[A-Z]{2,6}$/.test(code) || code === "ACC" || code === "CON") throw new Error(`"${code}" is not a usable sheet code`);
+  return { code, accountPrefix: `ACC-${code}`, contactPrefix: `CON-${code}`, accountRe: new RegExp(`^ACC-${code}-\\d{3,}$`), contactRe: new RegExp(`^CON-${code}-\\d{4,}$`) };
+}
+export const PRIMARY_SCHEME = idScheme(null);
 export const DUPLICATE_PREFIX = "DUPLICATE of ";
 export const NO_MATCH_MARK = "CHECK: no matching account";
 export const POSSIBLE_DUPLICATE_PREFIX = "POSSIBLE DUPLICATE of ";
@@ -100,11 +112,11 @@ function domainBelongsTo(d: string, base: string) {
 }
 
 function idNumber(id: string) {
-  return Number(id.split("-")[1]);
+  return Number(id.slice(id.lastIndexOf("-") + 1));
 }
 
-function formatId(prefix: "ACC" | "CON", n: number) {
-  return `${prefix}-${String(n).padStart(prefix === "ACC" ? 3 : 4, "0")}`;
+function formatId(prefix: string, n: number) {
+  return `${prefix}-${String(n).padStart(prefix.startsWith("ACC") ? 3 : 4, "0")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +131,8 @@ export type AccountAssignment =
   | { row: number; kind: "duplicate"; duplicateOf: string; reason: "same_domain" | "same_name" | "same_id" }
   | { row: number; kind: "skip"; reason: "no_name" };
 
-export function assignAccountIds(rows: readonly AccountRow[]): AccountAssignment[] {
+export function assignAccountIds(rows: readonly AccountRow[], scheme: IdScheme = PRIMARY_SCHEME): AccountAssignment[] {
+  const ACCOUNT_ID_RE = scheme.accountRe;
   let maxId = 0;
   for (const r of rows) if (ACCOUNT_ID_RE.test(r.idCell.trim())) maxId = Math.max(maxId, idNumber(r.idCell.trim()));
 
@@ -158,7 +171,7 @@ export function assignAccountIds(rows: readonly AccountRow[]): AccountAssignment
       continue;
     }
 
-    const id = hasId ? existing : formatId("ACC", ++maxId);
+    const id = hasId ? existing : formatId(scheme.accountPrefix, ++maxId);
     seenIds.add(id);
     if (domain) byDomain.set(domain, id);
     byName.set(name, id);
@@ -197,7 +210,9 @@ export function buildAccountIndex(accounts: readonly AccountIndexEntry[]) {
 export function linkContact(
   contact: { accountIdCell: string; company: string; email: string; companyDomain: string },
   index: ReturnType<typeof buildAccountIndex>,
+  scheme: IdScheme = PRIMARY_SCHEME,
 ): ContactLink {
+  const ACCOUNT_ID_RE = scheme.accountRe;
   const explicit = contact.accountIdCell.trim();
   if (ACCOUNT_ID_RE.test(explicit) && index.ids.has(explicit)) return { accountId: explicit, method: "account_id" };
 
@@ -249,7 +264,8 @@ export type ContactAssignment =
   | { row: number; kind: "conflict"; id: string; otherId: string; reason: "same_person_two_accounts" | "shared_email_different_people" }
   | { row: number; kind: "possible_duplicate"; duplicateOf: string; reason: "same_name_same_account" };
 
-export function assignContactIds(rows: readonly ContactRow[]): ContactAssignment[] {
+export function assignContactIds(rows: readonly ContactRow[], scheme: IdScheme = PRIMARY_SCHEME): ContactAssignment[] {
+  const CONTACT_ID_RE = scheme.contactRe;
   let maxId = 0;
   for (const r of rows) if (CONTACT_ID_RE.test(r.idCell.trim())) maxId = Math.max(maxId, idNumber(r.idCell.trim()));
 
@@ -283,7 +299,7 @@ export function assignContactIds(rows: readonly ContactRow[]): ContactAssignment
     // Same email, clearly different people: the enrichment guessed the email
     // (cg@ for two people with initials C.G.). Keep both, flag for review.
     if (!liMatch && emMatch && r.fullName.trim() && emMatch.fullName.trim() && !personNamesOverlap(r.fullName, emMatch.fullName)) {
-      const id = hasId ? existing : formatId("CON", ++maxId);
+      const id = hasId ? existing : formatId(scheme.contactPrefix, ++maxId);
       seenIds.add(id);
       out.set(r.row, { row: r.row, kind: "conflict", id, otherId: emMatch.id, reason: "shared_email_different_people" });
       if (li) byLinkedIn.set(li, { id, accountId: r.accountId, fullName: r.fullName });
@@ -295,7 +311,7 @@ export function assignContactIds(rows: readonly ContactRow[]): ContactAssignment
     if (match && match.id !== existing) {
       if (match.accountId && r.accountId && match.accountId !== r.accountId) {
         // Same person under two accounts: keep both rows out of the way until a human decides.
-        const id = hasId ? existing : formatId("CON", ++maxId);
+        const id = hasId ? existing : formatId(scheme.contactPrefix, ++maxId);
         seenIds.add(id);
         out.set(r.row, { row: r.row, kind: "conflict", id, otherId: match.id, reason: "same_person_two_accounts" });
         continue;
@@ -313,7 +329,7 @@ export function assignContactIds(rows: readonly ContactRow[]): ContactAssignment
       continue;
     }
 
-    const id = hasId ? existing : formatId("CON", ++maxId);
+    const id = hasId ? existing : formatId(scheme.contactPrefix, ++maxId);
     seenIds.add(id);
     const entry = { id, accountId: r.accountId, fullName: r.fullName };
     if (nameKey && !byNameAtAccount.has(nameKey)) byNameAtAccount.set(nameKey, entry);

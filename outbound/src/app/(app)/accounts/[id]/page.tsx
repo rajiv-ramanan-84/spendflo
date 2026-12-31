@@ -229,7 +229,7 @@ export default async function AccountPage({ params, searchParams }: { params: Pr
             contacts: (
               <>
                 {canEdit && !a.archived ? <ContactFinder accountId={a.id} accountName={a.name} /> : null}
-                <ContactRows today={todayIn()} contacts={contacts} tracks={tracks} users={users} campaignStatus={(campaign?.status as string) ?? null} canEdit={canEdit} projections={projections} groups={groups} />
+                <ContactRows today={todayIn()} contacts={contacts} tracks={tracks} users={users} campaignStatus={(campaign?.status as string) ?? null} canEdit={canEdit} replan={live && canEdit && !programPaused ? { canPullEarlier: user.role !== "member" } : undefined} projections={projections} groups={groups} />
               </>
             ),
             activity: (

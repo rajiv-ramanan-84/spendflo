@@ -17,8 +17,8 @@ async function paged<T>(make: () => { range: (a: number, b: number) => PromiseLi
 
 export async function loadMetricsSnapshot(db: SupabaseClient, sinceIso: string): Promise<Snapshot> {
   const [accounts, contacts, campaigns, tracks, steps, responses, versions, users] = await Promise.all([
-    paged<Snapshot["accounts"][number]>(() => db.from("accounts").select("id, name, tier, segment, owner_id, archived").is("deleted_at", null).order("id")),
-    paged<Snapshot["contacts"][number]>(() => db.from("contacts").select("id, account_id, engagement_status").is("deleted_at", null).order("id")),
+    paged<Snapshot["accounts"][number]>(() => db.from("accounts").select("id, name, tier, segment, owner_id, archived, play, play_level").is("deleted_at", null).order("id")),
+    paged<Snapshot["contacts"][number]>(() => db.from("contacts").select("id, account_id, engagement_status, persona").is("deleted_at", null).order("id")),
     paged<Snapshot["campaigns"][number]>(() => db.from("campaigns").select("id, account_id, owner_id, status, updated_at").is("deleted_at", null).not("status", "eq", "draft").order("id")),
     paged<Snapshot["tracks"][number]>(() => db.from("contact_tracks").select("id, status").order("id")),
     paged<Snapshot["steps"][number]>(() => db.from("steps").select("id, campaign_id, track_id, contact_id, assignee_id, channel, status, due_date, completed_at, completed_by").is("deleted_at", null).order("id")),

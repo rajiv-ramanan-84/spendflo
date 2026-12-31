@@ -9,6 +9,8 @@ import {
   NO_MATCH_MARK,
   normalizeDomain,
   normalizeLinkedIn,
+  PRIMARY_SCHEME,
+  type IdScheme,
 } from "./identity";
 import { parseContactRow, parseMasterRow, type ParsedAccount, type ParsedContact, type Persona, type Tier, type Verdict } from "./parse";
 
@@ -53,7 +55,9 @@ export type DqIssueType =
   | "same_person_two_accounts"
   | "no_email_no_linkedin"
   | "retired_title"
-  | "email_domain_mismatch";
+  | "email_domain_mismatch"
+  | "account_in_other_program"
+  | "person_in_other_program";
 
 export type DqIssue = { tab: "master" | "contacts"; row: number; key: string; type: DqIssueType; details: string };
 
@@ -113,7 +117,7 @@ function isBlank(row: readonly string[] | undefined) {
   return !row || row.every((v) => !String(v ?? "").trim());
 }
 
-export function planSync(master: string[][], contactsSheet: string[][], snap: SyncSnapshot): SyncPlan {
+export function planSync(master: string[][], contactsSheet: string[][], snap: SyncSnapshot, scheme: IdScheme = PRIMARY_SCHEME): SyncPlan {
   const fatal: string[] = [];
   const dq: DqIssue[] = [];
   const sheetWrites: CellWrite[] = [];
@@ -155,7 +159,7 @@ export function planSync(master: string[][], contactsSheet: string[][], snap: Sy
     parsedAccounts.push(parseMasterRow(r, i + 2, mIdx));
   });
 
-  const accountAssign = assignAccountIds(parsedAccounts.map((a) => ({ row: a.row, idCell: a.idCell, name: a.sheet.name, domain: a.sheet.domain })));
+  const accountAssign = assignAccountIds(parsedAccounts.map((a) => ({ row: a.row, idCell: a.idCell, name: a.sheet.name, domain: a.sheet.domain })), scheme);
   const accounts: AccountUpsert[] = [];
   const importedAccounts: Array<{ id: string; name: string; domain: string | null; parsed: ParsedAccount; upsert: AccountUpsert }> = [];
   let accountsNotImported = 0;
@@ -212,7 +216,7 @@ export function planSync(master: string[][], contactsSheet: string[][], snap: Sy
   });
 
   const links = parsedContacts.map((c) =>
-    linkContact({ accountIdCell: c.accountIdCell, company: c.company, email: c.sheet.email, companyDomain: c.companyDomain }, index),
+    linkContact({ accountIdCell: c.accountIdCell, company: c.company, email: c.sheet.email, companyDomain: c.companyDomain }, index, scheme),
   );
   const contactAssign = assignContactIds(
     parsedContacts.map((c, i) => ({
@@ -223,6 +227,7 @@ export function planSync(master: string[][], contactsSheet: string[][], snap: Sy
       linkedinUrl: c.sheet.linkedin_url,
       accountId: links[i].accountId,
     })),
+    scheme,
   );
 
   const contacts: ContactUpsert[] = [];
