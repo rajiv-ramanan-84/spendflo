@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, todayIn, type IsoDate } from "@/lib/calendar/dates";
 import { loadCalendarContext } from "@/lib/calendar/context";
 import { nextValidDate } from "@/lib/calendar/working-calendar";
-import { PLAY_SHORT } from "./catalog";
+import { loadProgramCatalogs } from "@/lib/programs/playbook";
+import { catalogFromConfig, COUPA_CATALOG, emptyConfig } from "./program-catalog";
 import { evaluateFit, liveSignalIds } from "./fit";
 import { LEVEL_LABEL, START_WITHIN_HOURS } from "./gate";
 import { playForAccount } from "./payload";
@@ -20,11 +21,13 @@ export const lineKey = (s: ParsedSignal) => `${s.id}|${s.seenOn ?? ""}|${s.evide
 
 export async function refreshPlays(db: SupabaseClient, opts: { accountIds?: string[]; today?: IsoDate } = {}) {
   const today = opts.today ?? todayIn();
-  let q = db.from("accounts").select("id, name, owner_id, signals, vendor_signals, outreach_angle, archived, icp_verdict, do_not_contact, play_level, level_since, start_by, coupa_evidence, employees, disqualifier_flags, custom_fields").is("deleted_at", null);
+  let q = db.from("accounts").select("id, name, program_id, owner_id, signals, vendor_signals, outreach_angle, archived, icp_verdict, do_not_contact, play_level, level_since, start_by, coupa_evidence, employees, disqualifier_flags, custom_fields").is("deleted_at", null);
   if (opts.accountIds?.length) q = q.in("id", opts.accountIds);
   const { data: accounts, error } = await q.limit(5000);
   if (error) throw new Error(`Play refresh could not read accounts: ${error.message}`);
   const ids = (accounts ?? []).map((a) => a.id);
+  // Accounts in a program with its own playbook are judged against that program's plays and signals.
+  const own = await loadProgramCatalogs(db);
   if (!ids.length) return { accounts: 0, superHot: 0, hot: 0, warm: 0, nurture: 0, notFit: 0 };
 
   const existing: Array<{ id: string; account_id: string; line_key: string }> = [];
@@ -56,7 +59,7 @@ export async function refreshPlays(db: SupabaseClient, opts: { accountIds?: stri
   const now = new Date().toISOString();
 
   for (const a of accounts ?? []) {
-    const parsed = parseSignals(a.signals);
+    const parsed = parseSignals(a.signals, (a.program_id && own.get(a.program_id as string) ? catalogFromConfig(own.get(a.program_id as string)!) : COUPA_CATALOG).idRe);
     const keys = new Map(parsed.map((s) => [lineKey(s), s]));
     const mine = have.get(a.id) ?? new Map<string, string>();
     for (const [k, s] of keys) {
@@ -64,7 +67,11 @@ export async function refreshPlays(db: SupabaseClient, opts: { accountIds?: stri
     }
     for (const [k, id] of mine) if (!keys.has(k)) remove.push(id);
 
-    const r = playForAccount(a, today);
+    const cfg = a.program_id && own.has(a.program_id as string) ? (own.get(a.program_id as string) ?? emptyConfig()) : null;
+    const approved = !!(a.program_id && own.get(a.program_id as string));
+    const cat = cfg ? catalogFromConfig(cfg) : COUPA_CATALOG;
+    const r0 = playForAccount(a, today, cfg ? { catalog: cat, freshDays: cfg.freshDays, agingDays: cfg.agingDays } : {});
+    const r = cfg && !approved ? { ...r0, reasons: ["This program's playbook has no approved plays and signals yet, so nothing can be rated.", ...r0.reasons] } : r0;
     tally.accounts++;
     if (r.level === "super_hot") tally.superHot++; else if (r.level === "hot") tally.hot++; else if (r.level === "warm") tally.warm++; else if (r.level === "nurture") tally.nurture++; else tally.notFit++;
 
@@ -78,9 +85,9 @@ export async function refreshPlays(db: SupabaseClient, opts: { accountIds?: stri
       const kept = (a.start_by as string | null) ?? null;
       // Reaching a higher level can only pull the deadline earlier; a level that slips never pushes it out.
       startBy = kept && (prevLevel === "super_hot" || prevLevel === "hot") ? (kept < computed ? kept : computed) : computed;
-      if (changed && a.owner_id) alerts.push({ user_id: a.owner_id, type: "account_urgent", entity_type: "account", entity_id: a.id, message: `${LEVEL_LABEL[r.level]}: ${a.name}. ${r.play ? PLAY_SHORT[r.play] + ". " : ""}Start within ${START_WITHIN_HOURS[r.level]} hours.` });
+      if (changed && a.owner_id) alerts.push({ user_id: a.owner_id, type: "account_urgent", entity_type: "account", entity_id: a.id, message: `${LEVEL_LABEL[r.level]}: ${a.name}. ${r.play ? cat.short(r.play) + ". " : ""}Start within ${START_WITHIN_HOURS[r.level]} hours.` });
     }
-    const fit = evaluateFit({
+    const fit = cfg ? { level: null, best: null, plays: [] as never[] } : evaluateFit({
       coupaEvidence: (a.coupa_evidence as string | null) ?? null, employees: (a.employees as string | null) ?? null,
       disqualifierFlags: (a.disqualifier_flags as string | null) ?? null,
       researchFit: ((a.custom_fields as Record<string, unknown> | null)?.["Fit Agent(s)"] as string | undefined) ?? null,
@@ -90,6 +97,7 @@ export async function refreshPlays(db: SupabaseClient, opts: { accountIds?: stri
       fit_level: fit.level, fit_best_play: fit.best, fit_scores: fit.plays.map((p) => ({ play: p.play, level: p.level, score: p.score, met: p.met, evaluable: p.evaluable, unknown: p.unknown, checks: p.checks })), fit_computed_at: now,
       play: r.play, play_level: r.level, play_points_to: r.pointsTo, play_reasons: r.reasons,
       play_signal_count: r.level === "hot" ? r.signalCount180 : r.signalCount, last_signal_on: r.lastSignalOn, play_computed_at: now,
+      ...(cfg ? { play_label: r.play || r.pointsTo ? cat.short((r.play ?? r.pointsTo)!) : null } : {}),
       play_cooling: r.cooling, level_since: changed ? now : (a.level_since ?? now), start_by: startBy,
     }).eq("id", a.id);
     if (upErr) throw new Error(`Play refresh could not save ${a.id}: ${upErr.message}`);

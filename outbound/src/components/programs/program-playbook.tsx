@@ -5,13 +5,15 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Copy, FileUp, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "@/components/settings/kit";
 import { extractText, ACCEPT } from "@/lib/agent/extract";
+import { ProgramConfigEditor } from "./program-config";
+import type { ProgramConfig } from "@/lib/playbook/config-model";
 import { PLAYBOOK_MAX, STATUS_LABEL, canDo, type PlaybookStatus } from "@/lib/programs/playbook-rules";
 
 export type PbVersion = {
   id: string; versionNo: number; title: string; body: string; status: PlaybookStatus; source: string; sourceName: string | null;
   createdBy: string | null; submittedBy: string | null; submittedByName: string | null; decidedByName: string | null; decidedAt: string | null; decisionNote: string | null; selfApproved: boolean; updatedAt: string;
 };
-type Props = { id: string; ready: boolean; canManage: boolean; me: { id: string; role: string }; versions: PbVersion[]; others: Array<{ id: string; name: string }> };
+type Props = { id: string; mode: "standard" | "own"; configs: Record<string, { supported: boolean; config: ProgramConfig | null }>; ready: boolean; canManage: boolean; me: { id: string; role: string }; versions: PbVersion[]; others: Array<{ id: string; name: string }> };
 
 const input = "w-full rounded-xl border border-line bg-white px-3 py-2 text-sm";
 const btn = "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-medium disabled:opacity-50";
@@ -72,21 +74,39 @@ export function ProgramPlaybook(p: Props) {
     if (d) toast({ submit: "Sent for approval.", withdraw: "Pulled back to draft.", approve: d.selfApproved ? "Live. You approved your own version, and that is logged." : "Live.", reject: "Sent back with your note." }[action]);
   }
 
+  async function setMode(mode: "standard" | "own") {
+    const msg = mode === "own"
+      ? "Draft this program from its own playbook only? The Coupa plays stop applying to its accounts, and it cannot draft until a playbook is approved."
+      : "Go back to the Coupa playbook? The program's own playbook stays saved but stops guiding drafts.";
+    if (!confirm(msg)) return;
+    const d = await call("mode", { action: "mode", mode });
+    if (d) toast(mode === "own" ? "This program now drafts from its own playbook." : "This program now uses the Coupa playbook.");
+  }
+
   if (!p.ready) return <p className="text-sm text-amber-800">Run the latest database update (go-live file 12) to turn this on.</p>;
   const over = body.length > PLAYBOOK_MAX;
 
   return (
     <div className="grid gap-4">
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${p.mode === "own" && !live ? "border-amber-200 bg-amber-50" : "border-line bg-white"}`}>
+        <p>
+          <span className="font-medium">{p.mode === "own" ? "Drafts from its own playbook" : "Drafts from the Coupa playbook"}</span>
+          <span className="block text-xs text-ink-500">{p.mode === "own" ? (live ? "The three Coupa plays do not apply here." : "Nothing can be drafted for this program until a playbook below is approved.") : "Redlining, renewals and guided buying, with their signal rules. Anything below adds to it."}</span>
+        </p>
+        {p.canManage ? <button className={`${btn} border border-line bg-white`} disabled={!!busy} onClick={() => void setMode(p.mode === "own" ? "standard" : "own")}>{p.mode === "own" ? "Use the Coupa playbook instead" : "Give it its own playbook"}</button> : null}
+      </div>
       {live ? (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
           <p className="flex flex-wrap items-center gap-2 font-medium"><CheckCircle2 size={16} className="text-emerald-600" /> Live: {live.title} <span className="text-ink-500">v{live.versionNo}</span></p>
           <p className="mt-0.5 text-xs text-ink-500">Approved by {live.decidedByName ?? "a manager"} on {when(live.decidedAt)}{live.selfApproved ? " (their own version)" : ""}. Claude reads it with every new draft and re-plan for this program&apos;s accounts.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button className={`${btn} border border-line bg-white`} onClick={() => setShowLive((x) => !x)}>{showLive ? "Hide" : "Read it"}</button>
-            {p.canManage ? <button className={`${btn} border border-line bg-white`} onClick={() => startNew(live.title, live.body)}>Start a new version from it</button> : null}
+            {p.canManage ? <button className={`${btn} border border-line bg-white`} onClick={async () => { if (p.mode === "own") { const d = await call("clone", { action: "clone", fromProgramId: p.id }); if (d) toast("New draft started, with the plays and signals copied."); } else startNew(live.title, live.body); }}>Start a new version from it</button> : null}
             {p.canManage ? <button className={`${btn} text-rose-700 hover:bg-rose-100`} disabled={!!busy} onClick={async () => { if (confirm("Switch this program's playbook off? Drafts go back to the team skill and the plays. The version is kept.")) { const d = await call("off", { action: "switch_off" }); if (d) toast("Switched off."); } }}>Switch off</button> : null}
           </div>
           {showLive ? <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-3 text-xs text-ink-700">{live.body}</pre> : null}
+          {p.mode === "own" && showLive ? <div className="mt-3"><ProgramConfigEditor programId={p.id} versionId={live.id} initial={p.configs[live.id]?.config ?? null} editable={false} supported={p.configs[live.id]?.supported ?? false} /></div> : null}
+          {p.mode === "own" && !p.configs[live.id]?.config ? <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">This playbook was approved before plays and signals could be set up, so accounts are not being rated against plays. Start a new version from it, build the plays and signals, and send it for approval.</p> : null}
         </div>
       ) : <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-ink-700">No playbook for this program yet. Drafts use the team skill and the three plays, as they do for every program.</p>}
 
@@ -102,6 +122,12 @@ export function ProgramPlaybook(p: Props) {
                 </div>
                 {v.status === "pending" ? <p className="mt-1 text-xs text-ink-500">Sent by {v.submittedByName ?? "someone"}. {may("approve").ok ? "You can approve it." : "Someone else needs to approve it."}</p> : null}
                 {v.status === "rejected" && v.decisionNote ? <p className="mt-1 text-xs text-rose-700">Sent back by {v.decidedByName ?? "a manager"}: {v.decisionNote}</p> : null}
+                {p.mode === "own" ? (
+                  <details className="mt-2" open={v.status === "draft" || v.status === "rejected"}>
+                    <summary className="cursor-pointer text-xs font-medium text-brand-700">Plays, signals and outcome</summary>
+                    <div className="mt-2"><ProgramConfigEditor key={v.id + v.updatedAt} programId={p.id} versionId={v.id} initial={p.configs[v.id]?.config ?? null} editable={p.canManage && may("edit").ok} supported={p.configs[v.id]?.supported ?? false} /></div>
+                  </details>
+                ) : null}
                 {p.canManage ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {may("edit").ok ? <button className={`${btn} border border-line`} onClick={() => startEdit(v)}>Edit</button> : null}

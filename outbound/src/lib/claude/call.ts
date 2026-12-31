@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
 import { USER_PREAMBLE } from "./payload";
-import { campaignSystem, classifySystem, REWRITE_SYSTEM } from "./system-prompt";
+import { campaignSystem, classifySystem, CONFIG_SYSTEM, REWRITE_SYSTEM } from "./system-prompt";
 import type { PlayCode } from "@/lib/playbook/catalog";
 
 /**
@@ -12,7 +12,7 @@ import type { PlayCode } from "@/lib/playbook/catalog";
  * Retry button (and admins the raw output in a fix box).
  */
 
-export type CallKind = "generate_campaign" | "replan_campaign" | "classify_reply" | "rewrite";
+export type CallKind = "generate_campaign" | "replan_campaign" | "classify_reply" | "rewrite" | "playbook_config";
 
 export type ClaudeCallResult<T> =
   | { ok: true; data: T; model: string; usage: Usage; attempts: number; rawText: string }
@@ -38,6 +38,7 @@ const EFFORT: Record<CallKind, "low" | "medium" | "high"> = {
   replan_campaign: "high",
   classify_reply: "low",
   rewrite: "medium",
+  playbook_config: "medium",
 };
 
 const MAX_TOKENS: Record<CallKind, number> = {
@@ -45,14 +46,15 @@ const MAX_TOKENS: Record<CallKind, number> = {
   replan_campaign: 64000,
   classify_reply: 4000,
   rewrite: 4000,
+  playbook_config: 24000,
 };
 
 /** The request body for one call, shared by live calls and the overnight batch. */
-export function requestParams(kind: CallKind, model: string, skillText: string, payload: unknown, format: ReturnType<typeof zodOutputFormat>, play?: PlayCode | "all" | null, programPlaybook?: string | null) {
+export function requestParams(kind: CallKind, model: string, skillText: string, payload: unknown, format: ReturnType<typeof zodOutputFormat>, play?: PlayCode | "all" | null, programPlaybook?: string | null, ownPlaybook = false) {
   return {
     model,
     max_tokens: MAX_TOKENS[kind],
-    system: [{ type: "text" as const, text: kind === "classify_reply" ? classifySystem(skillText) : kind === "rewrite" ? REWRITE_SYSTEM : campaignSystem(skillText, play, (payload as { outreach_style?: string } | null)?.outreach_style === "founder" ? "founder" : "standard", programPlaybook), cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }],
+    system: [{ type: "text" as const, text: kind === "classify_reply" ? classifySystem(skillText) : kind === "rewrite" ? REWRITE_SYSTEM : kind === "playbook_config" ? CONFIG_SYSTEM : campaignSystem(skillText, play, (payload as { outreach_style?: string } | null)?.outreach_style === "founder" ? "founder" : "standard", programPlaybook, ownPlaybook), cache_control: { type: "ephemeral" as const, ttl: "1h" as const } }],
     output_config: { effort: EFFORT[kind], format },
     messages: [{ role: "user" as const, content: `${USER_PREAMBLE}\n\n${JSON.stringify(payload)}` }],
   };
@@ -67,6 +69,8 @@ export async function callClaude<S extends z.ZodType>(opts: {
   play?: PlayCode | "all" | null;
   /** The approved playbook for the account's program, already formatted. */
   programPlaybook?: string | null;
+  /** The program drafts only from its own playbook, never the three plays. */
+  ownPlaybook?: boolean;
 }): Promise<ClaudeCallResult<z.infer<S>>> {
   const { kind, skillText, payload, schema } = opts;
   const model = kind === "classify_reply" ? CLASSIFY_MODEL : opts.model;
@@ -79,7 +83,7 @@ export async function callClaude<S extends z.ZodType>(opts: {
       // Streaming keeps long campaign generations clear of HTTP timeouts.
       // Sonnet and Opus fall back to another model if a safety check declines;
       // Haiku has no server-side fallback, so it goes without.
-      const params = requestParams(kind, model, skillText, payload, format, opts.play, opts.programPlaybook);
+      const params = requestParams(kind, model, skillText, payload, format, opts.play, opts.programPlaybook, opts.ownPlaybook);
       const stream = model.startsWith("claude-haiku")
         ? anthropic().beta.messages.stream(params)
         : anthropic().beta.messages.stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });

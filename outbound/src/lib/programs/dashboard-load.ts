@@ -1,4 +1,5 @@
 import "server-only";
+import { playbookContextForProgram } from "./playbook";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, type IsoDate } from "@/lib/calendar/dates";
 import { computeMetrics } from "@/lib/metrics/compute";
@@ -40,7 +41,7 @@ export async function loadProgramDashboard(db: SupabaseClient, programId: string
   const w = win.get(programId) ?? { startsOn: null, endsOn: null };
   const from = w.startsOn && w.startsOn <= today ? w.startsOn : addDays(today, -90);
   const snap = await loadMetricsSnapshot(db, `${addDays(from, -30)}T00:00:00Z`);
-  const model = buildProgramDashboard(snap, { accountIds: byProgram.get(programId) ?? new Set(), targets: (program.targets ?? {}) as Targets, ...w, today, now });
+  const model = buildProgramDashboard(snap, { accountIds: byProgram.get(programId) ?? new Set(), targets: (program.targets ?? {}) as Targets, ...w, today, now, winLabel: await winLabelOf(db, programId) });
 
   // Sheet health: this sheet's open data quality items, and how many are about the same company or person being in two programs.
   const key = source?.idCode ?? "primary";
@@ -66,4 +67,14 @@ export async function loadProgramsOverview(db: SupabaseClient, today: IsoDate, n
     const m = computeMetrics(snap, { from, today, now, accountIds: byProgram.get(program.id) ?? new Set() });
     return { program, accounts: m.kpis.assigned, live: m.kpis.live, penetration: m.kpis.penetration, replies: m.kpis.replies, meetings: m.kpis.meetings, stalled: m.stalled.length, onTime: m.kpis.onTime };
   });
+}
+
+/** The program's own name for a win, when it has one configured. */
+async function winLabelOf(db: SupabaseClient, programId: string): Promise<string | null> {
+  try {
+    const { config, mode } = await playbookContextForProgram(db, programId);
+    return mode === "own" ? config?.winLabel ?? null : null;
+  } catch {
+    return null;
+  }
 }

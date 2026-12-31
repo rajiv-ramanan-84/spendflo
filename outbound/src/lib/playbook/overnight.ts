@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { shouldAutoDraft, type AutoDraftMode } from "./auto-draft";
+import { undraftableProgramIds } from "@/lib/programs/playbook";
 
 const MAX_PER_RUN = 25;
 const chunk = <T,>(xs: T[], n = 100) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
@@ -13,11 +14,13 @@ const chunk = <T,>(xs: T[], n = 100) => Array.from({ length: Math.ceil(xs.length
 export async function queueOvernightDrafts(db: SupabaseClient, mode: AutoDraftMode): Promise<number> {
   if (mode === "off") return 0;
   const { data: rows, error } = await db.from("accounts")
-    .select("id, tier, play_level, fit_level, owner_id")
+    .select("id, tier, play_level, fit_level, owner_id, program_id")
     .is("deleted_at", null).eq("archived", false).eq("do_not_contact", false).not("owner_id", "is", null)
     .in("play_level", ["super_hot", "hot", "warm"]).limit(2000);
   if (error) throw new Error(`Overnight drafts could not read accounts: ${error.message}`);
-  const eligible = (rows ?? []).filter((r) => shouldAutoDraft({ mode, level: r.play_level as string, tier: r.tier as string | null }));
+  // A program on its own playbook with none approved cannot draft yet, so it is left out rather than failing every night.
+  const blocked = await undraftableProgramIds(db);
+  const eligible = (rows ?? []).filter((r) => !(r.program_id && blocked.has(r.program_id as string)) && shouldAutoDraft({ mode, level: r.play_level as string, tier: r.tier as string | null }));
   if (!eligible.length) return 0;
 
   const ids = eligible.map((r) => r.id as string);

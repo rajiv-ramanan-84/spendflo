@@ -84,3 +84,31 @@ export const RewriteSchema = z.object({
   changed: z.string().describe("One plain sentence on what you changed."),
 });
 export type RewriteOutput = z.infer<typeof RewriteSchema>;
+
+/** A program's plays, signals and outcome, read from its playbook or suggested to fill gaps. Loose on purpose: the app cleans and re-checks it. */
+export const ConfigDraftSchema = z.object({
+  goal: z.string().describe("What a win looks like for this program, one sentence. Empty if the playbook does not say."),
+  win_label: z.string().describe("The dashboard name for the win, 2 to 5 words, for example Discovery meeting booked."),
+  audience: z.string().describe("Titles and kinds of company we write to."),
+  disqualifiers: z.string().describe("What rules an account out."),
+  plays: z.array(z.object({
+    code: z.string().describe("P1, P2, P3 in order."),
+    name: z.string(), short: z.string().describe("One or two words."),
+    pitch: z.string().describe("What we offer on this play, one or two sentences."),
+    outcome: z.string().describe("What the buyer gains, plain words."),
+    proof: z.array(z.string()).describe("Facts stated in the playbook text only. Never invent."),
+    personas: z.array(z.string()), avoid: z.array(z.string()),
+    suggested: z.boolean().describe("True when this play is your suggestion, not stated in the playbook."),
+  })),
+  signals: z.array(z.object({
+    id: z.string().describe("The play code, .S and a number, for example P1.S1. A signal that feeds several plays uses the first one's code."),
+    name: z.string(), find: z.string().describe("Where a researcher finds it."),
+    kind: z.enum(["Direct", "Context"]).describe("Direct: points straight at the need. Context: raises the odds."),
+    feeds: z.array(z.string()).describe("Play codes it feeds."),
+    fact: z.boolean().describe("True for a slow fact such as company size, which is never a trigger."),
+    suggested: z.boolean(),
+  })),
+  assumptions: z.array(z.string()).describe("Things you filled in that the playbook did not say, one short line each, so the owner can check them."),
+  questions: z.array(z.string()).describe("Things only the owner can answer, such as proof points or customer names."),
+});
+export type ConfigDraft = z.infer<typeof ConfigDraftSchema>;

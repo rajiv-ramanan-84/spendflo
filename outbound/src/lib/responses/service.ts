@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { todayIn } from "@/lib/calendar/dates";
 import { callClaude } from "@/lib/claude/client";
-import { playbookSectionForAccount } from "@/lib/programs/playbook";
+import { draftingAllowed } from "@/lib/programs/playbook";
 import { buildClassifyPayload, buildReplanPayload, contactRefs, namesForRefs } from "@/lib/claude/payload";
 import { CampaignSchema, ClassifySchema, type Classification } from "@/lib/claude/schemas";
 import { validateCampaign } from "@/lib/claude/validate";
@@ -276,7 +276,9 @@ export async function requestReplan(db: SupabaseClient, user: SessionUser, d: { 
   });
   const model = account.tier === "A" ? p.settings.tier_a_model : p.settings.default_model;
   // Re-plans keep the play the draft was written for, so the same kit guides the new steps.
-  const res = await callClaude({ kind: "replan_campaign", model, skillText: p.skill.text, payload, schema: CampaignSchema, play: (c.play as "A1" | "A2" | "A3" | null) ?? null, programPlaybook: await playbookSectionForAccount(db, c.account_id as string) });
+  const pbc = await draftingAllowed(db, c.account_id as string);
+  if (!pbc.verdict.ok) throw new ActionError(pbc.verdict.message, 409);
+  const res = await callClaude({ kind: "replan_campaign", model, skillText: p.skill.text, payload, schema: CampaignSchema, play: pbc.mode === "own" ? null : (c.play as "A1" | "A2" | "A3" | null) ?? null, programPlaybook: pbc.section, ownPlaybook: pbc.mode === "own" });
   await db.from("claude_calls").insert({ call_type: "replan_campaign", account_id: c.account_id, campaign_id: c.id, model: res.model, status: res.ok ? "ok" : "failed", attempts: res.attempts, input_tokens: res.usage?.input ?? null, output_tokens: res.usage?.output ?? null, cost_usd: res.usage?.costUsd ?? null, error: res.ok ? null : res.message, raw_output: res.rawText, requested_by: user.id });
   if (!res.ok) throw new ActionError(res.message, 502);
 

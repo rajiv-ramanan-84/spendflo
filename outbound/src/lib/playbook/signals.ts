@@ -1,6 +1,9 @@
 import { isIsoDate, type IsoDate } from "@/lib/calendar/dates";
 import { normalizeSignalId, SIGNAL_ID_RE } from "./catalog";
 
+/** The pattern that finds signal IDs. The Coupa playbook has a fixed one; a program with its own playbook passes its own. */
+export type IdRe = RegExp;
+
 /**
  * Reads the Signals cell on the Master tab. The agreed format is one line per signal:
  *
@@ -37,10 +40,10 @@ function clean(s: string) {
 }
 
 /** One pipe line. The first field may hold several IDs for one event ("A1.S7/A2.S2"): each becomes a signal sharing the same note. */
-function pipeLine(line: string): ParsedSignal[] | null {
+function pipeLine(line: string, idRe: IdRe): ParsedSignal[] | null {
   const parts = line.split("|").map((p) => p.trim());
   if (parts.length < 3) return null;
-  const ids = parts[0].toUpperCase() === "NEW" ? ["NEW"] : [...parts[0].matchAll(new RegExp(SIGNAL_ID_RE.source, "gi"))].map((m) => normalizeSignalId(m[0]));
+  const ids = parts[0].toUpperCase() === "NEW" ? ["NEW"] : [...parts[0].matchAll(new RegExp(idRe.source, "gi"))].map((m) => normalizeSignalId(m[0]));
   if (!ids.length) return null;
   const dateText = parts[1];
   const seenOn = isIsoDate(dateText) ? dateText : null;
@@ -67,8 +70,8 @@ export function lastDateIn(text: string): IsoDate | null {
 }
 
 /** Free text from before the agreed format: one signal per ID mentioned, "A1.S7/A2.S2:" sharing one note. */
-function legacyText(text: string): ParsedSignal[] {
-  const re = new RegExp(SIGNAL_ID_RE.source, "gi");
+function legacyText(text: string, idRe: IdRe): ParsedSignal[] {
+  const re = new RegExp(idRe.source, "gi");
   const hits = [...text.matchAll(re)].map((m) => ({ id: normalizeSignalId(m[0]), at: m.index ?? 0, len: m[0].length }));
   if (!hits.length) {
     const evidence = clean(text);
@@ -92,18 +95,18 @@ function legacyText(text: string): ParsedSignal[] {
   });
 }
 
-export function parseSignals(text: string | null | undefined): ParsedSignal[] {
+export function parseSignals(text: string | null | undefined, idRe: IdRe = SIGNAL_ID_RE): ParsedSignal[] {
   const t = (text ?? "").trim();
   if (!t) return [];
   const out: ParsedSignal[] = [];
   const free: string[] = [];
   for (const line of t.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const p = line.includes("|") ? pipeLine(line) : null;
+    const p = line.includes("|") ? pipeLine(line, idRe) : null;
     if (p) out.push(...p);
     else free.push(line);
   }
-  if (free.length) out.push(...legacyText(free.join("\n")));
+  if (free.length) out.push(...legacyText(free.join("\n"), idRe));
   // The same line twice counts once.
   const seen = new Set<string>();
   return out.filter((s) => {

@@ -5,6 +5,8 @@ import type { SessionUser } from "@/lib/auth/session";
 import { ActionError } from "@/lib/campaigns/actions";
 import { logActivity } from "@/lib/activity/log";
 import { ruleFrom, type PoolRule } from "./pool";
+import { checkBody } from "./playbook-rules";
+import { createPlaybook } from "./playbook";
 import { effectiveStatus, snoozeUntil, type ProgramStatus, type SnoozePreset } from "./status";
 
 export type Program = {
@@ -70,13 +72,44 @@ export async function assertNotPaused(db: SupabaseClient, accountId: string) {
 
 const Name = z.string().trim().min(2, "Give the program a name").max(80);
 
-export async function createProgram(db: SupabaseClient, user: SessionUser, input: { name: string; description?: string | null; ownerId?: string | null }) {
+export const NewPlaybook = z.object({ title: z.string().trim().min(1, "Give the playbook a title").max(120), body: z.string(), source: z.enum(["written", "uploaded"]).default("written"), sourceName: z.string().trim().max(200).nullish(), submit: z.boolean().default(true) });
+
+/**
+ * A new program must say which playbook it drafts from. "standard" is the original Coupa playbook. "own" means it has
+ * its own, which can be given now (uploaded or written) or later; until a manager approves one, the program cannot draft.
+ */
+export async function createProgram(db: SupabaseClient, user: SessionUser, input: { name: string; description?: string | null; ownerId?: string | null; playbookMode: "standard" | "own"; playbook?: z.input<typeof NewPlaybook> | null }) {
   needManager(user);
   const name = Name.parse(input.name);
-  const { data, error } = await db.from("programs").insert({ name, description: input.description?.trim() || null, owner_id: input.ownerId ?? user.id, created_by: user.id }).select("id").single();
-  if (error) throw new ActionError(error.code === "23505" ? "A program with that name already exists" : error.message);
-  await logActivity(db, { entityType: "program", entityId: data.id, action: "created", actorId: user.id, after: { name } });
-  return { id: data.id as string };
+  if (input.playbookMode !== "standard" && input.playbookMode !== "own") throw new ActionError("Choose which playbook this program uses");
+  const pb = input.playbookMode === "own" && input.playbook ? NewPlaybook.parse(input.playbook) : null;
+  // Check the playbook text before anything is created, so a bad upload never leaves a half-made program.
+  if (pb) { const c = checkBody(pb.body); if (!c.ok) throw new ActionError(c.error); }
+  const { data, error } = await db.from("programs").insert({ name, description: input.description?.trim() || null, owner_id: input.ownerId ?? user.id, created_by: user.id, playbook_mode: input.playbookMode }).select("id").single();
+  if (error) {
+    if (error.code === "23505") throw new ActionError("A program with that name already exists");
+    if (/playbook_mode/.test(error.message)) throw new ActionError("Run the latest database update (go-live file 13) first, then try again.", 409);
+    throw new ActionError(error.message);
+  }
+  await logActivity(db, { entityType: "program", entityId: data.id, action: "created", actorId: user.id, after: { name, playbookMode: input.playbookMode } });
+  let playbookId: string | null = null;
+  const submitted = false;
+  if (pb) {
+    const made = await createPlaybook(db, user, data.id as string, { title: pb.title, body: pb.body, source: pb.source, sourceName: pb.sourceName ?? null });
+    playbookId = made.version.id;
+    // On its own playbook the plays and signals still have to be built and checked, so it waits as a draft.
+  }
+  return { id: data.id as string, playbookId, submitted };
+}
+
+/** Change which playbook an existing program drafts from. Drafts already written are not touched. */
+export async function setPlaybookMode(db: SupabaseClient, user: SessionUser, programId: string, mode: "standard" | "own") {
+  needManager(user);
+  const p = await getProgram(db, programId);
+  const { error } = await db.from("programs").update({ playbook_mode: mode }).eq("id", programId);
+  if (error) throw new ActionError(/playbook_mode/.test(error.message) ? "Run the latest database update (go-live file 13) first, then try again." : error.message, /playbook_mode/.test(error.message) ? 409 : 500);
+  await logActivity(db, { entityType: "program", entityId: programId, action: "playbook_mode_changed", actorId: user.id, after: { name: p.name, mode } });
+  return { mode };
 }
 
 const Settings = z.object({

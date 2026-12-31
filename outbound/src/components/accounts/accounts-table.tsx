@@ -238,7 +238,7 @@ export function AccountsTable({ accounts, users, me, canAssign }: { accounts: Ac
                   <td className="px-2 py-3">
                     {a.play_level ? (
                       <div className="flex flex-col items-start gap-0.5">
-                        <span className="inline-flex items-center gap-1.5">{a.play_level === "nurture" ? <span className="text-[13px] text-ink-500">Nurture</span> : <LevelChip level={a.play_level} />}<span className="text-xs text-ink-700">{(a.play ?? a.play_points_to) ? PLAY_SHORT[(a.play ?? a.play_points_to) as PlayCode] : ""}</span></span>
+                        <span className="inline-flex items-center gap-1.5">{a.play_level === "nurture" ? <span className="text-[13px] text-ink-500">Nurture</span> : <LevelChip level={a.play_level} />}<span className="text-xs text-ink-700">{(a.play ?? a.play_points_to) ? (PLAY_SHORT[(a.play ?? a.play_points_to) as PlayCode] ?? (a.play ?? a.play_points_to)) : ""}</span></span>
                         <span className={cn("text-[11px]", a.start_by && a.start_by < todayIso ? "font-semibold text-red-700" : "text-ink-400")}>{a.start_by ? (a.start_by < todayIso ? `Overdue ${fmtDate(a.start_by)}` : a.start_by === todayIso ? "Start today" : `Start by ${fmtDate(a.start_by)}`) : a.play_level === "nurture" ? `${a.play_cooling ? "Cooling · " : ""}${a.last_signal_on ? `last signal ${fmtDate(a.last_signal_on)}` : ""}` : a.play_level === "not_fit" ? "" : `${a.play_signal_count} signal${a.play_signal_count === 1 ? "" : "s"}`}</span>
                       </div>
                     ) : <span className="text-ink-400">–</span>}
